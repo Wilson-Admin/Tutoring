@@ -10,6 +10,7 @@ import '../共用函式/app_utils.dart';
 import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
 import '../資料結構/ChatListResponse.dart';
+import '../資料結構/CourseResponse.dart';
 import '../資料結構/NoticeResponse.dart';
 import '../資料結構/Structures.dart';
 import 'package:googleapis_auth/auth_io.dart' as auth;
@@ -1300,4 +1301,79 @@ class AuthService {
       );
     }
   }
+
+
+
+  /// 讀取課程 API (GET /api/tutoring/courses)
+  static Future<CourseListResponse> getCourses({
+    required String startDate,
+    required String endDate,
+    required String asOfDate,
+    String? csNo,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final queryParams = <String, String>{
+      'startDate': startDate,
+      'endDate': endDate,
+      'asOfDate': asOfDate,
+      if (csNo != null && csNo.isNotEmpty) 'csNo': csNo,
+    };
+
+    final uri = Uri.parse('$baseUrl/api/tutoring/courses')
+        .replace(queryParameters: queryParams);
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 讀取課程 ======\n'
+        'URL: $uri\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 讀取課程 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return CourseListResponse.fromJson(decoded);
+      } else {
+        return CourseListResponse(
+          success: false,
+          msg: '伺服器回傳格式不正確',
+          data: null,
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 讀取課程異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return CourseListResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+
 }
+
+
+
