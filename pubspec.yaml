@@ -45,7 +45,7 @@ dependencies:
   flutter_screenutil_plus: 1.5.0
 
   #AES 加密儲存
-  shared_preferences: 2.5.5
+  shared_preferences: 2.5.6
   package_info_plus: 10.2.1
 
   #Flutter 使用 DevicePreview 預覽 iPad / 平板版面筆記
@@ -63,6 +63,7 @@ dependencies:
   path_provider: 2.1.6
   html: 0.15.7
   url_launcher: 6.3.3
+  flutter_localization: 1.0.0
 
 dev_dependencies:
   flutter_test:

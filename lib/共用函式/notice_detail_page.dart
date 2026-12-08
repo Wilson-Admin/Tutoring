@@ -4,7 +4,7 @@ import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../API/auth_service.dart';
 import '../資料結構/NoticeResponse.dart';
-import '../共用函式/image_download_util.dart'; // 👈 引入共用下載方法
+import 'image_download_util.dart'; // 👈 引入共用下載方法
 
 class NoticeDetailPage extends StatelessWidget {
   final NoticeItem notice;

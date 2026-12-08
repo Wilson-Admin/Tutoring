@@ -3,10 +3,11 @@ import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tutoring/API/auth_service.dart';
 
+import '../共用函式/notice_detail_page.dart';
 import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
-
-typedef NoticeTemplate = Map<String, String>;
+import '../資料結構/NoticeResponse.dart';
+import 'publish_notice_page.dart';
 
 class TeacherNotificationPage extends StatefulWidget {
   /// 若外部有指定單一問卷編號，則直接呼叫該筆問卷統計 API
@@ -19,8 +20,20 @@ class TeacherNotificationPage extends StatefulWidget {
 }
 
 class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
+  String _roleCode = '';
+
+  /// 僅主管 (M) 或櫃台 (S) 或管理者 (A) 顯示「+ 發佈」按鈕
+  bool get _canPublishNotice => _roleCode == 'M' || _roleCode == 'S' || _roleCode == 'A';
+
   int _tabIndex = 0; // 0: 公告, 1: 問卷
-  int _targetIndex = 1; // 0: 全校, 1: 班級, 2: 個別學生
+  String _selectedNoticeType = 'ALL'; // ALL: 全部, S: 校園公告, A: 活動公告, M: 系統維護
+
+  // 取得 API Base URL
+  final String baseUrl = AuthService.baseUrl;
+
+  // 公告列表狀態（比照家長頁面）
+  bool _isLoadingNotices = true;
+  List<NoticeItem> _notices = [];
 
   // 問卷列表與統計狀態
   bool _isLoadingSurveys = false;
@@ -34,26 +47,132 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
   final Map<String, AdminSurveyStatisticsData> _statisticsMap = {};
   final Map<String, String> _statsErrorMap = {};
 
-  final List<String> _classes = ['美茵班', '安親班', '一年級', '二年級', '三年級', '四年級', '五年級', '六年級'];
-  final Set<String> _selectedClasses = {'美茵班'};
-
-  final TextEditingController _contentController = TextEditingController();
-
-  final List<NoticeTemplate> _templates = [
-    {
-      'title': '考試提醒',
-      'content': '各位家長您好，接下來本週【_日期_】將舉行【_科目_】考試，請督促孩子準備複習。',
-    },
-    {
-      'title': '作業通知',
-      'content': '各位家長您好，孩子今天的【_科目_】作業為【_內容_】，請協助確認孩子有完成作業。',
-    },
-  ];
-
   @override
-  void dispose() {
-    _contentController.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    _loadRoleCode();
+    _fetchNotices();
+  }
+
+  Future<void> _loadRoleCode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final role = (prefs.getString('role_code') ?? '').toUpperCase();
+    if (mounted) {
+      setState(() => _roleCode = role);
+    }
+  }
+
+  /// 載入公告列表（比照家長頁面）
+  Future<void> _fetchNotices() async {
+    if (_notices.isEmpty) {
+      setState(() => _isLoadingNotices = true);
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userNo = prefs.getString('user_no') ?? '';
+      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = prefs.getString('role_code') ?? 'M';
+
+      final noticeRes = await AuthService.getActiveNotices(
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (mounted) {
+        setState(() {
+          _isLoadingNotices = false;
+          if (noticeRes.success && noticeRes.data != null) {
+            _notices = noticeRes.data!.items;
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('[Notice] 讀取公告資料失敗: $e');
+      if (mounted) {
+        setState(() => _isLoadingNotices = false);
+      }
+    }
+  }
+
+  /// 處理圖片的完整網址轉換邏輯
+  String _getFullUrl(String path) {
+    if (path.isEmpty) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    if (path.startsWith('~/')) return '$baseUrl/${path.substring(2)}';
+    if (path.startsWith('/')) return '$baseUrl$path';
+    return '$baseUrl/$path';
+  }
+
+  /// 根據 NoticeType 取得標籤文字
+  String _getNoticeTagText(NoticeItem notice) {
+    switch (notice.noticeType) {
+      case 'S':
+        return '校園公告';
+      case 'A':
+        return '活動公告';
+      case 'M':
+        return '系統維護';
+      default:
+        return '公告';
+    }
+  }
+
+  /// 根據 NoticeType 取得標籤背景色與文字色
+  (Color bgColor, Color textColor) _getNoticeTagColors(String noticeType) {
+    switch (noticeType) {
+      case 'S':
+        return (const Color(0xFFD6EFFF), const Color(0xFF2B82D9));
+      case 'A':
+        return (const Color(0xFFFCECD5), const Color(0xFFD9822B));
+      case 'M':
+        return (const Color(0xFFEAE6FF), const Color(0xFF6C5CE7));
+      default:
+        return (const Color(0xFFEEF2F6), const Color(0xFF64748B));
+    }
+  }
+
+  /// 處理公告時間格式為 YYYY.MM.DD
+  String _formatDateString(String dateStr) {
+    try {
+      final DateTime dt = DateTime.parse(dateStr);
+      return '${dt.year}.${dt.month.toString().padLeft(2, '0')}.${dt.day.toString().padLeft(2, '0')}';
+    } catch (e) {
+      return dateStr.split(' ').first.replaceAll('-', '.');
+    }
+  }
+
+  /// 取得公告圖片網址（僅取 fileType == 'P'，最多 2 張）
+  List<String> _getNoticeImageUrls(NoticeItem notice) {
+    return notice.files
+        .where((f) => f.fileType == 'P' && f.fileLink.isNotEmpty)
+        .take(2)
+        .map((f) => _getFullUrl(f.fileLink))
+        .toList();
+  }
+
+  /// 查看詳情按鈕文字
+  Widget _buildDetailLink() {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          '查看詳情',
+          style: TextStyle(
+            fontSize: 13.sp,
+            color: const Color(0xFF6C63FF),
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        SizedBox(width: 2.w),
+        Icon(
+          Icons.chevron_right,
+          size: 16.sp,
+          color: const Color(0xFF6C63FF),
+        ),
+      ],
+    );
   }
 
   /// 載入問卷列表並取得各筆問卷統計
@@ -68,7 +187,6 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
       final userNo = prefs.getString('user_no') ?? '';
       final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'M';
-
 
       // 取得所有問卷列表後，並行載入每筆問卷統計 API
       final res = await AuthService.getSurveys(
@@ -169,277 +287,484 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
     }
   }
 
+  Future<void> _onRefresh() async {
+    if (_tabIndex == 0) {
+      await _fetchNotices();
+    } else {
+      await _fetchSurveys();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => FocusScope.of(context).unfocus(),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          return SingleChildScrollView(
-            physics: const ClampingScrollPhysics(),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                minHeight: constraints.maxHeight,
-                minWidth: constraints.maxWidth,
-              ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '通知中心',
-                      style: TextStyle(
-                        fontSize: 22.sp,
-                        fontWeight: FontWeight.w900,
-                        color: const Color(0xFF1E1E1E),
+    return Stack(
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => FocusScope.of(context).unfocus(),
+          child: RefreshIndicator(
+            onRefresh: _onRefresh,
+            color: const Color(0xFF6366F1),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(
+                    parent: ClampingScrollPhysics(),
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                      minWidth: constraints.maxWidth,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        left: 20.w,
+                        right: 20.w,
+                        top: 12.h,
+                        bottom: (_canPublishNotice && _tabIndex == 0) ? 80.h : 12.h,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '通知中心',
+                            style: TextStyle(
+                              fontSize: 22.sp,
+                              fontWeight: FontWeight.w900,
+                              color: const Color(0xFF1E1E1E),
+                            ),
+                          ),
+                          SizedBox(height: 14.h),
+
+                          // 頂部 Tabs
+                          Row(
+                            children: [
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () => setState(() => _tabIndex = 0),
+                                  child: Container(
+                                    height: 44.h,
+                                    decoration: BoxDecoration(
+                                      color: _tabIndex == 0
+                                          ? const Color(0xFF6366F1)
+                                          : const Color(0xFFDCDAFE),
+                                      borderRadius: BorderRadius.circular(16.r),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      '公告',
+                                      style: TextStyle(
+                                        color: _tabIndex == 0
+                                            ? Colors.white
+                                            : const Color(0xFF6366F1),
+                                        fontSize: 15.sp,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              SizedBox(width: 12.w),
+                              Expanded(
+                                child: GestureDetector(
+                                  onTap: () {
+                                    setState(() => _tabIndex = 1);
+                                    if (!_hasLoadedSurveys) {
+                                      _fetchSurveys();
+                                    }
+                                  },
+                                  child: Container(
+                                    height: 44.h,
+                                    decoration: BoxDecoration(
+                                      color: _tabIndex == 1
+                                          ? const Color(0xFF00B074)
+                                          : const Color(0xFFD6F5E8),
+                                      borderRadius: BorderRadius.circular(16.r),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      '問卷',
+                                      style: TextStyle(
+                                        color: _tabIndex == 1
+                                            ? Colors.white
+                                            : const Color(0xFF00B074),
+                                        fontSize: 15.sp,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          SizedBox(height: 18.h),
+
+                          // 依分頁切換內容
+                          _tabIndex == 0 ? _buildNoticeTab() : _buildSurveyView(),
+                        ],
                       ),
                     ),
-                    SizedBox(height: 14.h),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
 
-                    // 頂部 Tabs
-                    Row(
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () => setState(() => _tabIndex = 0),
-                            child: Container(
-                              height: 44.h,
-                              decoration: BoxDecoration(
-                                color: _tabIndex == 0 ? const Color(0xFF6C63FF) : const Color(0xFFDCDAFE),
-                                borderRadius: BorderRadius.circular(16.r),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                '公告',
-                                style: TextStyle(
-                                  color: _tabIndex == 0 ? Colors.white : const Color(0xFF6C63FF),
-                                  fontSize: 15.sp,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        SizedBox(width: 12.w),
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: () {
-                              setState(() => _tabIndex = 1);
-                              if (!_hasLoadedSurveys) {
-                                _fetchSurveys();
-                              }
-                            },
-                            child: Container(
-                              height: 44.h,
-                              decoration: BoxDecoration(
-                                color: _tabIndex == 1 ? const Color(0xFF00BA88) : const Color(0xFFD6F5E8),
-                                borderRadius: BorderRadius.circular(16.r),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                '問卷',
-                                style: TextStyle(
-                                  color: _tabIndex == 1 ? Colors.white : const Color(0xFF00BA88),
-                                  fontSize: 15.sp,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+        // 主管 (M) / 櫃台 (S) 專屬：右下方「+ 發佈」懸浮按鈕
+        if (_canPublishNotice && _tabIndex == 0)
+          Positioned(
+            right: 20.w,
+            bottom: 20.h,
+            child: GestureDetector(
+              onTap: () async {
+                final result = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const PublishNoticePage(),
+                  ),
+                );
+                if (result == true) {
+                  _fetchNotices();
+                }
+              },
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: 18.w, vertical: 12.h),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF6366F1),
+                  borderRadius: BorderRadius.circular(18.r),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF6366F1).withValues(alpha: 0.35),
+                      blurRadius: 12,
+                      offset: const Offset(0, 5),
                     ),
-                    SizedBox(height: 18.h),
-
-                    // 依分頁切換內容
-                    _tabIndex == 0 ? _buildNoticeView() : _buildSurveyView(),
+                  ],
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add, color: Colors.white, size: 20.sp),
+                    SizedBox(width: 4.w),
+                    Text(
+                      '發佈',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15.sp,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+      ],
     );
   }
 
-  Widget _buildNoticeView() {
+  /// 最新公告 + 分類頁籤列
+  Widget _buildNoticeFilterBar() {
+    const List filters = [
+    {'code': 'ALL', 'label': '全部'},
+    {'code': 'S', 'label': '校園公告'},
+    {'code': 'A', 'label': '活動公告'},
+    {'code': 'M', 'label': '系統維護'},
+    ];
+
+    return Row(
+    children: [
+    Text(
+    '最新公告',
+    style: TextStyle(
+    fontSize: 16.sp,
+    fontWeight: FontWeight.w900,
+    color: const Color(0xFF1E1E1E),
+    ),
+    ),
+    SizedBox(width: 10.w),
+    Expanded(
+    child: SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    physics: const BouncingScrollPhysics(),
+    child: Row(
+    children: filters.map((item) {
+    final String code = item['code']!;
+    final String label = item['label']!;
+    final bool isSelected = _selectedNoticeType == code;
+
+    return Padding(
+    padding: EdgeInsets.only(right: 8.w),
+    child: GestureDetector(
+    onTap: () {
+    setState(() => _selectedNoticeType = code);
+    },
+    child: Container(
+    padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 7.h),
+    decoration: BoxDecoration(
+    color: isSelected ? const Color(0xFF6C63FF) : Colors.white,
+    borderRadius: BorderRadius.circular(20.r),
+    border: Border.all(
+    color: isSelected
+    ? const Color(0xFF6C63FF)
+        : const Color(0xFFE2E8F0),
+    width: 1,
+    ),
+    boxShadow: isSelected
+    ? [
+    BoxShadow(
+    color: const Color(0xFF6C63FF).withValues(alpha: 0.25),
+    blurRadius: 6,
+    offset: const Offset(0, 2),
+    ),
+    ]
+        : null,
+    ),
+    child: Text(
+    label,
+    style: TextStyle(
+    fontSize: 13.sp,
+    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+    color: isSelected ? Colors.white : const Color(0xFF64748B),
+    ),
+    ),
+    ),
+    ),
+    );
+    }).toList(),
+    ),
+    ),
+    ),
+    ],
+    );
+  }
+
+  /// 公告分頁
+  Widget _buildNoticeTab() {
+    if (_isLoadingNotices) {
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: 50.h),
+        child: const Center(child: CircularProgressIndicator()),
+      );
+    }
+
+    // 依選擇的頁籤代碼過濾公告
+    final List<NoticeItem> filteredNotices = _selectedNoticeType == 'ALL'
+        ? List<NoticeItem>.from(_notices)
+        : _notices.where((e) => e.noticeType == _selectedNoticeType).toList();
+
+    // 置頂公告 (pinTop == 'Y') 排在最上方
+    filteredNotices.sort((a, b) {
+      final aPin = a.pinTop == 'Y' ? 0 : 1;
+      final bPin = b.pinTop == 'Y' ? 0 : 1;
+      return aPin.compareTo(bPin);
+    });
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _buildSectionTitle('傳送對象'),
-        SizedBox(height: 10.h),
-        Row(
-          children: [
-            _buildTargetCard(icon: Icons.storefront_outlined, title: '全校', subtitle: '所有班級', index: 0),
-            SizedBox(width: 10.w),
-            _buildTargetCard(icon: Icons.crop_square_outlined, title: '班級', subtitle: '選擇班級', index: 1),
-            SizedBox(width: 10.w),
-            _buildTargetCard(icon: Icons.person_outline, title: '個別學生', subtitle: '選擇學生', index: 2),
-          ],
-        ),
-        SizedBox(height: 20.h),
-
-        _buildSectionTitle('選擇班級（可複選）'),
-        SizedBox(height: 10.h),
-        Wrap(
-          spacing: 10.w,
-          runSpacing: 10.h,
-          children: _classes.map((cls) {
-            final isSelected = _selectedClasses.contains(cls);
-            return GestureDetector(
-              onTap: () {
-                setState(() {
-                  isSelected ? _selectedClasses.remove(cls) : _selectedClasses.add(cls);
-                });
-              },
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
-                decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFF6C63FF) : Colors.white,
-                  borderRadius: BorderRadius.circular(20.r),
-                  border: isSelected ? null : Border.all(color: const Color(0xFFE0E0E0)),
-                ),
-                child: Text(
-                  cls,
-                  style: TextStyle(
-                    fontSize: 13.sp,
-                    color: isSelected ? Colors.white : const Color(0xFF616161),
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+        _buildNoticeFilterBar(),
+        SizedBox(height: 16.h),
+        if (filteredNotices.isEmpty)
+          Padding(
+            padding: EdgeInsets.symmetric(vertical: 50.h),
+            child: Center(
+              child: Text(
+                '目前沒有相關公告',
+                style: TextStyle(fontSize: 14.sp, color: const Color(0xFF9E9E9E)),
               ),
-            );
-          }).toList(),
-        ),
-        SizedBox(height: 20.h),
-
-        _buildSectionTitle('公告內容'),
-        SizedBox(height: 10.h),
-        Container(
-          height: 130.h,
-          padding: EdgeInsets.all(14.w),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16.r),
-            border: Border.all(color: const Color(0xFFDCDFE6), width: 1.0),
-          ),
-          child: TextField(
-            controller: _contentController,
-            maxLines: null,
-            style: TextStyle(fontSize: 14.sp),
-            decoration: InputDecoration(
-              isCollapsed: true,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              hintText: '輸入公告內容，或套用下方範本…',
-              hintStyle: TextStyle(color: const Color(0xFFBDBDBD), fontSize: 13.sp),
             ),
-          ),
-        ),
-        SizedBox(height: 20.h),
-
-        _buildSectionTitle('公告範本'),
-        SizedBox(height: 10.h),
-        ..._templates.map((tpl) => _buildTemplateCard(tpl['title']!, tpl['content']!)),
+          )
+        else
+          ...filteredNotices.map((notice) {
+            return Padding(
+              padding: EdgeInsets.only(bottom: 14.h),
+              child: _buildNoticeItemCard(notice),
+            );
+          }),
         SizedBox(height: 20.h),
       ],
     );
   }
 
-  Widget _buildTargetCard({required IconData icon, required String title, required String subtitle, required int index}) {
-    final isSelected = _targetIndex == index;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _targetIndex = index),
-        child: Container(
-          padding: EdgeInsets.symmetric(vertical: 16.h),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16.r),
-            border: isSelected ? Border.all(color: const Color(0xFF8C86FF), width: 1.5) : null,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.02),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Column(
-            children: [
-              Container(
-                width: 38.w,
-                height: 38.w,
-                decoration: BoxDecoration(
-                  color: isSelected ? const Color(0xFF6C63FF) : const Color(0xFFF2F3F8),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, color: isSelected ? Colors.white : const Color(0xFF757575), size: 20.sp),
-              ),
-              SizedBox(height: 8.h),
-              Text(
-                title,
-                style: TextStyle(
-                  fontSize: 13.sp,
-                  fontWeight: FontWeight.bold,
-                  color: isSelected ? const Color(0xFF6C63FF) : const Color(0xFF212121),
-                ),
-              ),
-              SizedBox(height: 2.h),
-              Text(
-                subtitle,
-                style: TextStyle(fontSize: 10.sp, color: const Color(0xFF9E9E9E)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
+  /// 公告卡片（左側紫色飾條 + 分類色標 + 置頂 + 內文摘要 + 最多2張縮圖 + 查看詳情）
+  Widget _buildNoticeItemCard(NoticeItem notice) {
+    final (tagBgColor, tagTextColor) = _getNoticeTagColors(notice.noticeType);
+    final bool isPinned = notice.pinTop == 'Y';
+    final List<String> imageUrls = _getNoticeImageUrls(notice);
+    final String detailText = notice.detail.trim();
 
-  Widget _buildTemplateCard(String title, String content) {
     return GestureDetector(
       onTap: () {
-        setState(() {
-          _contentController.text = content;
-        });
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => NoticeDetailPage(notice: notice),
+          ),
+        );
       },
       child: Container(
-        width: double.infinity,
-        margin: EdgeInsets.only(bottom: 12.h),
-        padding: EdgeInsets.all(14.w),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16.r),
-          border: Border.all(color: const Color(0xFFE6E8F0)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 6.w,
-                  height: 6.w,
-                  decoration: const BoxDecoration(color: Color(0xFF6C63FF), shape: BoxShape.circle),
-                ),
-                SizedBox(width: 6.w),
-                Text(
-                  title,
-                  style: TextStyle(fontSize: 13.sp, fontWeight: FontWeight.bold, color: const Color(0xFF212121)),
-                ),
-              ],
-            ),
-            SizedBox(height: 6.h),
-            Text(
-              content,
-              style: TextStyle(fontSize: 11.sp, color: const Color(0xFF757575), height: 1.4),
+          borderRadius: BorderRadius.circular(18.r),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.04),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
             ),
           ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18.r),
+          child: Stack(
+            children: [
+              // 左側紫色飾條
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 4.w,
+                child: Container(color: const Color(0xFF6C63FF)),
+              ),
+              // 卡片主要內容
+              Padding(
+                padding: EdgeInsets.fromLTRB(18.w, 16.h, 16.w, 14.h),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // 第一行：分類標籤、日期、置頂
+                    Row(
+                      children: [
+                        Container(
+                          padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+                          decoration: BoxDecoration(
+                            color: tagBgColor,
+                            borderRadius: BorderRadius.circular(8.r),
+                          ),
+                          child: Text(
+                            _getNoticeTagText(notice),
+                            style: TextStyle(
+                              fontSize: 11.sp,
+                              color: tagTextColor,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        SizedBox(width: 10.w),
+                        Text(
+                          _formatDateString(notice.startDate),
+                          style: TextStyle(
+                            fontSize: 12.sp,
+                            color: const Color(0xFF94A3B8),
+                          ),
+                        ),
+                        const Spacer(),
+                        if (isPinned)
+                          Text(
+                            '置頂',
+                            style: TextStyle(
+                              fontSize: 12.sp,
+                              color: const Color(0xFFE86A58),
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                      ],
+                    ),
+                    SizedBox(height: 10.h),
+
+                    // 第二行：標題
+                    Text(
+                      notice.title,
+                      style: TextStyle(
+                        fontSize: 16.sp,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF1E293B),
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+
+                    // 第三行：內文摘要（有內容時才顯示）
+                    if (detailText.isNotEmpty) ...[
+                      SizedBox(height: 6.h),
+                      Text(
+                        detailText,
+                        style: TextStyle(
+                          fontSize: 13.sp,
+                          color: const Color(0xFF64748B),
+                          height: 1.4,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+
+                    SizedBox(height: 12.h),
+
+                    // 底部：有圖片時顯示最多 2 張縮圖 + 右下角查看詳情；無圖片時僅顯示右下角查看詳情
+                    if (imageUrls.isNotEmpty)
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          ...imageUrls.map((url) {
+                            return Padding(
+                              padding: EdgeInsets.only(right: 8.w),
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12.r),
+                                child: Image.network(
+                                  url,
+                                  width: 96.w,
+                                  height: 96.w,
+                                  fit: BoxFit.cover,
+                                  loadingBuilder: (context, child, loadingProgress) {
+                                    if (loadingProgress == null) return child;
+                                    return Container(
+                                      width: 96.w,
+                                      height: 96.w,
+                                      color: const Color(0xFFF1F5F9),
+                                      alignment: Alignment.center,
+                                      child: SizedBox(
+                                        width: 18.w,
+                                        height: 18.w,
+                                        child: const CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Color(0xFF6C63FF),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  errorBuilder: (context, error, stackTrace) {
+                                    return Container(
+                                      width: 96.w,
+                                      height: 96.w,
+                                      color: const Color(0xFFF1F5F9),
+                                      alignment: Alignment.center,
+                                      child: Icon(
+                                        Icons.broken_image_outlined,
+                                        size: 24.sp,
+                                        color: const Color(0xFF94A3B8),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            );
+                          }),
+                          const Spacer(),
+                          _buildDetailLink(),
+                        ],
+                      )
+                    else
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [_buildDetailLink()],
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -574,12 +899,6 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
         : '${responseRate.toStringAsFixed(1)}%';
 
     final String typeText = '';
-    /*
-    survey.surveyType == 'A'
-        ? '全校'
-        : (survey.surveyType == 'C' ? '班級' : survey.surveyType);
-    */
-
     final String subtitleText = survey.detail.isNotEmpty
         ? '$typeText · ${survey.detail}'
         : typeText;
@@ -777,8 +1096,10 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
                 }),
 
             // 家長回覆狀況
-            SizedBox(height: 16.h),
-            _buildRespondentsSection(stat!.respondents),
+            if (stat != null) ...[
+              SizedBox(height: 16.h),
+              _buildRespondentsSection(stat.respondents),
+            ],
           ],
         ],
       ),

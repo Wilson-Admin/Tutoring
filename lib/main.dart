@@ -16,6 +16,7 @@ import '家長/parent_home_page.dart';
 import '老師/teacher_home_page.dart';
 import '登入/LoginPage.dart';
 import '登入/RoleSelectionPage.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 /// 🔑 全域 navigatorKey[cite: 29]
 final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
@@ -120,6 +121,16 @@ class MyApp extends StatelessWidget {
           splitScreenMode: true,
           builder: (context, child) {
             return MaterialApp(
+              localizationsDelegates: const [
+                GlobalMaterialLocalizations.delegate,
+                GlobalWidgetsLocalizations.delegate,
+                GlobalCupertinoLocalizations.delegate,
+              ],
+              supportedLocales: const [
+                Locale('zh', 'TW'),
+                Locale('en', 'US'),
+              ],
+              locale: const Locale('zh', 'TW'),
               navigatorKey: navigatorKey,
               title: 'Wilson Education',
               debugShowCheckedModeBanner: false,
@@ -217,7 +228,7 @@ class _WelcomePageState extends State<WelcomePage> {
             // 核心修正點：如果原本已經有選擇身份，就尊重使用者的選擇，不要覆蓋
             if (savedRoleCode.isNotEmpty) {
               // 依照保留的身份進入首頁
-              if (savedRoleCode == 'P' || savedRoleCode == 'M') {
+              if (savedRoleCode == 'P') {
                 return ParentHomePage(userName: data.userNm);
               } else {
                 return TeacherHomePage(userName: data.userNm);

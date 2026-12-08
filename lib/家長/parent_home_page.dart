@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
+import '../共用函式/notice_detail_page.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
 import '../資料結構/Structures.dart';
@@ -408,26 +409,6 @@ class _ParentHomePageState extends State<ParentHomePage> {
             ],
           ),
           SizedBox(height: 14.h),
-          Row(
-            children: [
-              _buildStatusBadge(
-                icon: Icons.check_box,
-                text: currentStudentName.isNotEmpty ? '$currentStudentName · 今日到校' : '今日到校',
-                bgColor: const Color(0xFFD8F3E5),
-                textColor: const Color(0xFF00875A),
-                iconColor: const Color(0xFF00A36C),
-              ),
-              SizedBox(width: 8.w),
-              _buildStatusBadge(
-                icon: Icons.assignment_outlined,
-                text: '作業未繳 1',
-                bgColor: const Color(0xFFFFF3D6),
-                textColor: const Color(0xFF9E6B00),
-                iconColor: const Color(0xFFE5A100),
-              ),
-            ],
-          ),
-          SizedBox(height: 14.h),
 
           // 學生切換膠囊列表
           if (_isLoadingStudents)
@@ -515,13 +496,24 @@ class _ParentHomePageState extends State<ParentHomePage> {
 
                 return Padding(
                   padding: EdgeInsets.only(right: 12.w),
-                  child: _buildNoticeCard(
+                  child: GestureDetector(
+                      onTap: (){
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            // 傳入整包 NoticeItem 給第二層
+                            builder: (context) => NoticeDetailPage(notice: notice),
+                          ),
+                        );
+                      },
+                      child:
+                  _buildNoticeCard(
                     isGradient: isGradient,
                     badge: notice.pinTop == 'Y' ? '重要' : null,
                     title: notice.title,
                     date: _formatDateString(notice.startDate),
                     icon: _getNoticeIcon(notice.noticeType),
-                  ),
+                  )),
                 );
               },
             ),

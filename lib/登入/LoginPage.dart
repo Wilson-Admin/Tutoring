@@ -140,14 +140,19 @@ class _LoginPageState extends State<LoginPage> {
         }
 
         // 判斷角色身分分佈：
-        // 'P' 是家長，非 'P' (如 'M' 主任、'T' 老師) 全都是老師/教職員身分
-        final bool hasParent = data.schools.any((s) => s.roleCode.toUpperCase() == 'P');
-        final bool hasStaff = data.schools.any((s) => s.roleCode.toUpperCase() != 'P');
+        // 'P' 是家長；'A' (系統管理員)、'M' (主管)、'T' (老師)、'S' (櫃台 / 行政) 皆跳轉老師端
+        const Set<String> teacherSideRoles = {'M', 'T', 'S'};
+        final bool hasParent = data.schools.any(
+              (s) => s.roleCode.toUpperCase() == 'P',
+        );
+        final bool hasStaff = data.schools.any(
+              (s) => teacherSideRoles.contains(s.roleCode.toUpperCase()),
+        );
 
         if (!mounted) return;
 
         if (hasParent && hasStaff) {
-          // 同時具備家長與老師/主任身分：跳轉至身分選擇頁
+          // 同時具備家長與老師/主管/櫃台/管理員身分：跳轉至身分選擇頁
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
@@ -157,23 +162,37 @@ class _LoginPageState extends State<LoginPage> {
         } else if (hasParent) {
           // 單一家長身分
           await prefs.setString('role_code', 'P');
+          if (!mounted) return;
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
               builder: (context) => ParentHomePage(userName: data.userNm),
             ),
           );
-        } else {
-          // 單一老師/主任身分
-          final staffRole = data.schools.isNotEmpty ? data.schools.first.roleCode : 'T';
+        } else if (hasStaff) {
+          // 老師 / 主管 (M) / 櫃台行政 (S) / 管理員 (A) 身分 -> 皆跳轉至老師頁面
+          final staffRole = data.schools
+              .firstWhere(
+                (s) => teacherSideRoles.contains(s.roleCode.toUpperCase()),
+          )
+              .roleCode
+              .toUpperCase();
           await prefs.setString('role_code', staffRole);
+          if (!mounted) return;
           Navigator.pushReplacement(
             context,
             MaterialPageRoute(
               builder: (context) => TeacherHomePage(userName: data.userNm),
             ),
           );
+        } else {
+          AppDialog.show(
+            title: '登入失敗',
+            message: '此帳號尚未設定可用的角色權限。',
+          );
         }
+
+
       } else {
         AppDialog.show(
           title: '登入失敗',

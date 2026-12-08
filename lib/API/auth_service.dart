@@ -11,6 +11,7 @@ import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
+import '../資料結構/CreateNoticeResponse.dart';
 import '../資料結構/NoticeResponse.dart';
 import '../資料結構/Structures.dart';
 import 'package:googleapis_auth/auth_io.dart' as auth;
@@ -1371,6 +1372,78 @@ class AuthService {
     }
   }
 
+
+
+  /// 新增公告 API (POST /api/tutoring/notices)
+  static Future<CreateNoticeResponse> createNotice({
+    required Map<String, dynamic> noticeData,
+    List<NoticeAttachmentItem> attachments = const [],
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/tutoring/notices');
+    final request = http.MultipartRequest('POST', url);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    final dataJson = jsonEncode(noticeData);
+    request.fields['data'] = dataJson;
+
+    // 有附件時才附加 fileTypes[i]、fileNames[i]、files[i]
+    if (attachments.isNotEmpty) {
+      for (int i = 0; i < attachments.length; i++) {
+        final item = attachments[i];
+        if (item.filePath.isEmpty) continue;
+
+        request.fields['fileTypes[$i]'] = item.fileType;
+        request.fields['fileNames[$i]'] = item.fileName;
+        request.files.add(
+          await http.MultipartFile.fromPath('files[$i]', item.filePath),
+        );
+      }
+    }
+
+    _log('====== [HTTP REQUEST] 新增公告 ======\n'
+        'URL: $url\n'
+        'Headers: ${request.headers}\n'
+        'Fields: ${request.fields}\n'
+        'Files count: ${request.files.length}');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 20));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 新增公告 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return CreateNoticeResponse.fromJson(decoded);
+      }
+      return CreateNoticeResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 新增公告失敗 ======\nError: $e\n$stack');
+      return CreateNoticeResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
 
 
 }
