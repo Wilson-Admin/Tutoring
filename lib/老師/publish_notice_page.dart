@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
 import '../共用函式/app_dialog.dart';
+import '../資料結構/AdminNoticeDetailResponse.dart';
+import '../資料結構/AdminNoticeListResponse.dart';
 import '../資料結構/CreateNoticeResponse.dart';
 
 class _TargetOption {
@@ -20,13 +22,17 @@ class _DropdownOption {
 }
 
 class PublishNoticePage extends StatefulWidget {
-  const PublishNoticePage({super.key});
+  final AdminNoticeItem? editNotice;
+
+  const PublishNoticePage({super.key, this.editNotice});
 
   @override
   State<PublishNoticePage> createState() => _PublishNoticePageState();
 }
 
 class _PublishNoticePageState extends State<PublishNoticePage> {
+  bool get _isEditMode => widget.editNotice != null;
+
   String _roleCode = '';
 
   // 公告狀態：S 草稿, Y 啟用, N 停用
@@ -39,7 +45,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
   // 公告分類：S 校園公告, A 活動公告, M 系統維護
   String _noticeType = 'S';
 
-  // 發布對象：A 全校家長, C 特定班級, I 指定課程, S 指定學生
+  // 發布對象：A 全校家長, C 特定班級, I 指定課程
   String _targetType = 'A';
 
   final TextEditingController _titleController = TextEditingController();
@@ -48,26 +54,24 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
   DateTime _startDate = DateUtils.dateOnly(DateTime.now());
   DateTime? _endDate;
 
-  // 附件圖片列表
+  // 編輯模式：既有後端圖片附件
+  final List<AdminNoticeFile> _existingImageFiles = [];
+  bool _isLoadingExistingFiles = false;
+
+  // 新增的附件圖片列表
   final List<NoticeAttachmentItem> _imageAttachments = [];
   // 外部連結列表
   final List<String> _externalLinks = [];
 
-  // 範例選項（後續可改由班級 / 課程 / 學生清單 API 帶入）
-  final List<_TargetOption> _courseOptions = const [
-    _TargetOption(1, 'ESL班'),
-    _TargetOption(2, 'LM1'),
-    _TargetOption(3, 'LM2'),
-    _TargetOption(4, '國語'),
-    _TargetOption(5, '數學'),
-    _TargetOption(6, '作文'),
-    _TargetOption(7, '才藝'),
-  ];
-  final List<_TargetOption> _classOptions = const [
-    _TargetOption(3388, '美茵班'),
-    _TargetOption(3389, '安親班'),
-  ];
-  final List<_TargetOption> _studentOptions = const [];
+  // 靜態快取：同一登入帳號只呼叫一次 form-options API
+  static String? _cachedFormOptionsKey;
+  static List<_TargetOption>? _cachedClassOptions;
+  static List<_TargetOption>? _cachedCourseOptions;
+
+  // 由 API (GET /api/tutoring/notices/form-options) 取得的班級與課程選項
+  List<_TargetOption> _classOptions = [];
+  List<_TargetOption> _courseOptions = [];
+  bool _isLoadingFormOptions = false;
 
   final Set<dynamic> _selectedTargetIds = {};
   bool _isSubmitting = false;
@@ -77,7 +81,264 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
   @override
   void initState() {
     super.initState();
+    _initEditData();
     _loadRoleCode();
+    _loadNoticeFormOptions();
+    if (_isEditMode) {
+      _loadExistingNoticeFiles();
+    }
+  }
+
+  /// 處理圖片完整網址
+  String _getFullUrl(String path) {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return '';
+    String fullUrl = trimmed;
+    if (trimmed.startsWith('~/')) {
+      fullUrl = '${AuthService.baseUrl}/${trimmed.substring(2)}';
+    } else if (trimmed.startsWith('/')) {
+      fullUrl = '${AuthService.baseUrl}$trimmed';
+    } else if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      fullUrl = '${AuthService.baseUrl}/$trimmed';
+    }
+    return Uri.encodeFull(fullUrl);
+  }
+
+  /// 編輯模式時，預填原本公告欄位與外部連結
+  void _initEditData() {
+    final edit = widget.editNotice;
+    if (edit == null) return;
+
+    if (edit.status == 'S' || edit.status == 'Y' || edit.status == 'N') {
+      _status = edit.status;
+    }
+    _pinTop = edit.pinTop == 'Y';
+    _popup = edit.popup == 'Y';
+
+    if (edit.noticeType == 'S' || edit.noticeType == 'A' || edit.noticeType == 'M') {
+      _noticeType = edit.noticeType;
+    }
+    // 僅保留 A / C / I，若舊資料為 S 則退回 A
+    if (edit.targetType == 'A' || edit.targetType == 'C' || edit.targetType == 'I') {
+      _targetType = edit.targetType;
+    } else {
+      _targetType = 'A';
+    }
+
+    _titleController.text = edit.title;
+
+    // 將 detail 中的「延伸閱讀：https://...」拆回 _externalLinks，避免儲存時重複附加
+    final lines = edit.detail.split('\n');
+    final List<String> pureDetailLines = [];
+    for (final line in lines) {
+      final trimmed = line.trim();
+      if (trimmed.startsWith('延伸閱讀：')) {
+        final link = trimmed.substring('延伸閱讀：'.length).trim();
+        if (link.isNotEmpty && !_externalLinks.contains(link)) {
+          _externalLinks.add(link);
+        }
+      } else {
+        pureDetailLines.add(line);
+      }
+    }
+    _detailController.text = pureDetailLines.join('\n').trimRight();
+
+    final parsedStart = DateTime.tryParse(edit.startDate);
+    if (parsedStart != null) {
+      _startDate = DateUtils.dateOnly(parsedStart);
+    }
+    final parsedEnd = DateTime.tryParse(edit.endDate);
+    if (parsedEnd != null) {
+      _endDate = DateUtils.dateOnly(parsedEnd);
+    }
+  }
+
+  /// 呼叫 GET /api/tutoring/notices/form-options 取得特定班級與指定課程清單
+  /// 呼叫 GET /api/tutoring/notices/form-options 取得特定班級與指定課程清單（有快取則不重複呼叫）
+  Future<void> _loadNoticeFormOptions() async {
+    final prefs = await SharedPreferences.getInstance();
+    final userNo = prefs.getString('user_no') ?? '';
+    final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+    final roleCode = (prefs.getString('role_code') ?? 'M').toUpperCase();
+    final cacheKey = '${userNo}_$roleCode';
+
+    // 已有同一帳號的快取，直接帶入不再呼叫 API
+    if (_cachedFormOptionsKey == cacheKey &&
+        _cachedClassOptions != null &&
+        _cachedCourseOptions != null) {
+      if (mounted) {
+        setState(() {
+          _classOptions = List<_TargetOption>.from(_cachedClassOptions!);
+          _courseOptions = List<_TargetOption>.from(_cachedCourseOptions!);
+        });
+      }
+      return;
+    }
+
+    if (mounted) {
+      setState(() => _isLoadingFormOptions = true);
+    }
+
+    try {
+      final res = await AuthService.getNoticeFormOptions(
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (!mounted) return;
+
+      if (res.success && res.data != null) {
+        final classes = res.data!.classes
+            .map((c) => _TargetOption(c.classNo, c.classNm))
+            .toList();
+        final courses = res.data!.courses
+            .map((c) => _TargetOption(c.courseNo, c.courseNm))
+            .toList();
+
+        _cachedFormOptionsKey = cacheKey;
+        _cachedClassOptions = classes;
+        _cachedCourseOptions = courses;
+
+        setState(() {
+          _classOptions = classes;
+          _courseOptions = courses;
+        });
+      }
+    } catch (e) {
+      debugPrint('[Notice] 載入公告表單選項失敗: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingFormOptions = false);
+      }
+    }
+  }
+
+
+  /// 編輯模式：呼叫單筆公告 API 預先載入原有附件與發送對象
+  Future<void> _loadExistingNoticeFiles() async {
+    final edit = widget.editNotice;
+    if (edit == null) return;
+
+    setState(() => _isLoadingExistingFiles = true);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userNo = prefs.getString('user_no') ?? '';
+      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = (prefs.getString('role_code') ?? 'M').toUpperCase();
+
+      final res = await AuthService.getNoticeDetail(
+        noticeNo: edit.noticeNo,
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (!mounted) return;
+
+      if (res.success && res.data != null) {
+        final data = res.data!;
+        setState(() {
+          // 1. 回填原有圖片附件 (fileType == 'P')
+          _existingImageFiles
+            ..clear()
+            ..addAll(
+              data.files.where((f) => f.fileType == 'P' && f.fileLink.trim().isNotEmpty),
+            );
+
+          // 2. 回填外部連結附件 (fileType == 'L')
+          for (final f in data.files.where((f) => f.fileType == 'L' && f.fileLink.trim().isNotEmpty)) {
+            final link = f.fileLink.trim();
+            if (!_externalLinks.contains(link)) {
+              _externalLinks.add(link);
+            }
+          }
+
+          // 3. 回填原本勾選的發送對象 (targets)
+          _selectedTargetIds.clear();
+          if (data.targetType == 'C') {
+            _selectedTargetIds.addAll(data.targets.classes.map((e) => e.classNo));
+          } else if (data.targetType == 'I') {
+            _selectedTargetIds.addAll(data.targets.courses.map((e) => e.courseNo));
+          }
+        });
+      }
+    } catch (e) {
+      debugPrint('[Notice] 載入單筆公告詳情失敗: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingExistingFiles = false);
+      }
+    }
+  }
+
+  /// 刪除既有後端圖片附件 (DELETE /api/tutoring/notices/{noticeNo}/files/{fileSr})
+  Future<void> _deleteExistingImageFile(AdminNoticeFile file) async {
+    final edit = widget.editNotice;
+    if (edit == null) return;
+
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) {
+        return AlertDialog(
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
+          title: const Text('刪除附件', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: const Text('確定要刪除此原有圖片附件嗎？刪除後將立即從伺服器移除。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消', style: TextStyle(color: Color(0xFF64748B))),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text(
+                '刪除',
+                style: TextStyle(color: Color(0xFFFF4D4F), fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userNo = prefs.getString('user_no') ?? '';
+      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = (prefs.getString('role_code') ?? 'M').toUpperCase();
+
+      final res = await AuthService.deleteNoticeFile(
+        noticeNo: edit.noticeNo,
+        fileSr: file.fileSr,
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (!mounted) return;
+
+      if (res.success) {
+        setState(() {
+          _existingImageFiles.removeWhere((e) => e.fileSr == file.fileSr);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res.msg.isNotEmpty ? res.msg : '附件刪除成功')),
+        );
+      } else {
+        AppDialog.show(
+          title: '刪除失敗',
+          message: res.msg.isNotEmpty ? res.msg : '附件刪除失敗，請稍後再試。',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        AppDialog.show(title: '連線異常', message: '刪除附件發生異常：$e');
+      }
+    }
   }
 
   Future<void> _loadRoleCode() async {
@@ -86,7 +347,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
     if (!mounted) return;
     setState(() {
       _roleCode = role;
-      if (_roleCode != 'A' && _noticeType == 'M') {
+      if (!_isEditMode && _roleCode != 'A' && _noticeType == 'M') {
         _noticeType = 'S';
       }
     });
@@ -95,7 +356,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
   List<_DropdownOption> get _noticeTypeOptions => [
     const _DropdownOption('S', '校園公告'),
     const _DropdownOption('A', '活動公告'),
-    if (_roleCode == 'A') const _DropdownOption('M', '系統維護'),
+    if (_roleCode == 'A' || _noticeType == 'M') const _DropdownOption('M', '系統維護'),
   ];
 
   @override
@@ -176,7 +437,6 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
       });
     }
   }
-
 
   Future<void> _pickImage() async {
     FocusScope.of(context).unfocus();
@@ -298,7 +558,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
       final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
-      final roleCode = prefs.getString('role_code') ?? 'M';
+      final roleCode = (prefs.getString('role_code') ?? 'M').toUpperCase();
 
       String detail = rawDetail;
       if (_externalLinks.isNotEmpty) {
@@ -318,10 +578,19 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
         'popup': _popup ? 'Y' : 'N',
         'classNos': _targetType == 'C' ? _selectedTargetIds.toList() : [],
         'courseNos': _targetType == 'I' ? _selectedTargetIds.toList() : [],
-        'csNos': _targetType == 'S' ? _selectedTargetIds.toList() : [],
+        'csNos': [],
       };
 
-      final CreateNoticeResponse res = await AuthService.createNotice(
+      final CreateNoticeResponse res = _isEditMode
+          ? await AuthService.updateNotice(
+        noticeNo: widget.editNotice!.noticeNo,
+        noticeData: noticeData,
+        attachments: _imageAttachments,
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      )
+          : await AuthService.createNotice(
         noticeData: noticeData,
         attachments: _imageAttachments,
         userNo: userNo,
@@ -334,15 +603,19 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
       if (res.success) {
         final msg = res.msg.isNotEmpty
             ? res.msg
-            : (_status == 'S' ? '草稿儲存成功。' : '公告新增成功。');
+            : (_isEditMode
+            ? '公告更新成功。'
+            : (_status == 'S' ? '草稿儲存成功。' : '公告新增成功。'));
         await AppDialog.show(message: msg);
         if (mounted) {
           Navigator.pop(context, true);
         }
       } else {
         AppDialog.show(
-          title: '發布失敗',
-          message: res.msg.isNotEmpty ? res.msg : '新增公告失敗，請稍後再試。',
+          title: _isEditMode ? '更新失敗' : '發布失敗',
+          message: res.msg.isNotEmpty
+              ? res.msg
+              : (_isEditMode ? '更新公告失敗，請稍後再試。' : '新增公告失敗，請稍後再試。'),
         );
       }
     } catch (e) {
@@ -362,8 +635,6 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
         return _classOptions;
       case 'I':
         return _courseOptions;
-      case 'S':
-        return _studentOptions;
       default:
         return [];
     }
@@ -375,8 +646,6 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
         return '選擇班級';
       case 'I':
         return '選擇課程';
-      case 'S':
-        return '選擇學生';
       default:
         return '';
     }
@@ -434,7 +703,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                           ),
                         ),
                         Text(
-                          '發布公告',
+                          _isEditMode ? '編輯公告' : '發布公告',
                           style: TextStyle(
                             fontSize: 22.sp,
                             fontWeight: FontWeight.w900,
@@ -476,7 +745,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                           borderRadius: BorderRadius.circular(12.r),
                         ),
                         child: Icon(
-                          Icons.send_outlined,
+                          _isEditMode ? Icons.edit_note_outlined : Icons.send_outlined,
                           color: Colors.white,
                           size: 20.sp,
                         ),
@@ -487,7 +756,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              '新增一則公告',
+                              _isEditMode ? '編輯公告內容' : '新增一則公告',
                               style: TextStyle(
                                 fontSize: 16.sp,
                                 fontWeight: FontWeight.bold,
@@ -496,7 +765,9 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                             ),
                             SizedBox(height: 3.h),
                             Text(
-                              '公告發布後，所有選定對象都會收到通知。',
+                              _isEditMode
+                                  ? '修改完成後儲存，狀態由草稿轉為啟用將發送推播通知。'
+                                  : '公告發布後，所有選定對象都會收到通知。',
                               style: TextStyle(
                                 fontSize: 12.sp,
                                 color: Colors.white.withValues(alpha: 0.85),
@@ -628,50 +899,118 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                   ],
                 ),
 
-                // 已選擇的圖片預覽
-                if (_imageAttachments.isNotEmpty) ...[
+                // 載入既有附件中
+                if (_isLoadingExistingFiles) ...[
+                  SizedBox(height: 10.h),
+                  Row(
+                    children: [
+                      SizedBox(
+                        width: 14.w,
+                        height: 14.w,
+                        child: const CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFF6366F1),
+                        ),
+                      ),
+                      SizedBox(width: 8.w),
+                      Text(
+                        '載入原有附件中...',
+                        style: TextStyle(fontSize: 12.sp, color: const Color(0xFF8C98A9)),
+                      ),
+                    ],
+                  ),
+                ],
+
+                // 圖片預覽（原有後端圖片 + 新選擇的本地圖片）
+                if (_existingImageFiles.isNotEmpty || _imageAttachments.isNotEmpty) ...[
                   SizedBox(height: 10.h),
                   Wrap(
                     spacing: 8.w,
                     runSpacing: 8.h,
-                    children: _imageAttachments.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final item = entry.value;
-                      return Stack(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10.r),
-                            child: Image.file(
-                              File(item.filePath),
-                              width: 68.w,
-                              height: 68.w,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                          Positioned(
-                            top: 2,
-                            right: 2,
-                            child: GestureDetector(
-                              onTap: () {
-                                setState(() => _imageAttachments.removeAt(idx));
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(2),
-                                decoration: const BoxDecoration(
-                                  color: Colors.black54,
-                                  shape: BoxShape.circle,
+                    children: [
+                      // 原有後端圖片
+                      ..._existingImageFiles.map((file) {
+                        final imageUrl = _getFullUrl(file.fileLink);
+                        return Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10.r),
+                              child: Image.network(
+                                imageUrl,
+                                width: 68.w,
+                                height: 68.w,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) => Container(
+                                  width: 68.w,
+                                  height: 68.w,
+                                  color: const Color(0xFFF1F5F9),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.broken_image_outlined,
+                                    size: 20.sp,
+                                    color: const Color(0xFF94A3B8),
+                                  ),
                                 ),
-                                child: Icon(Icons.close, size: 14.sp, color: Colors.white),
                               ),
                             ),
-                          ),
-                        ],
-                      );
-                    }).toList(),
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: GestureDetector(
+                                onTap: () => _deleteExistingImageFile(file),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.black54,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(Icons.close, size: 14.sp, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }),
+                      // 新選擇的本地圖片
+                      ..._imageAttachments.asMap().entries.map((entry) {
+                        final idx = entry.key;
+                        final item = entry.value;
+                        return Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10.r),
+                              child: Image.file(
+                                File(item.filePath),
+                                width: 68.w,
+                                height: 68.w,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: GestureDetector(
+                                onTap: () {
+                                  setState(() => _imageAttachments.removeAt(idx));
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.black54,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Icon(Icons.close, size: 14.sp, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      }),
+                    ],
                   ),
                 ],
 
-                // 已加入的外部連結
+                // 已加入的外部連結（含編輯模式預先匯入）
                 if (_externalLinks.isNotEmpty) ...[
                   SizedBox(height: 8.h),
                   ..._externalLinks.asMap().entries.map((entry) {
@@ -752,7 +1091,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                 ),
                 SizedBox(height: 20.h),
 
-                // 發布對象
+                // 發布對象（取消指定學生，僅保留全校家長 / 特定班級 / 指定課程）
                 _buildLabel('發布對象'),
                 SizedBox(height: 8.h),
                 _buildStringDropdown(
@@ -761,7 +1100,6 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                     _DropdownOption('A', '全校家長'),
                     _DropdownOption('C', '特定班級'),
                     _DropdownOption('I', '指定課程'),
-                    _DropdownOption('S', '指定學生'),
                   ],
                   onChanged: (val) {
                     if (val != null) {
@@ -773,7 +1111,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                   },
                 ),
 
-                // 條件式複選區（非全校時顯示）
+                // 條件式複選區（特定班級 / 指定課程時顯示）
                 if (_targetType != 'A') ...[
                   SizedBox(height: 14.h),
                   Container(
@@ -801,7 +1139,21 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                           style: TextStyle(fontSize: 11.sp, color: const Color(0xFF9E9E9E)),
                         ),
                         SizedBox(height: 12.h),
-                        if (_currentTargetOptions.isEmpty)
+                        if (_isLoadingFormOptions)
+                          Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12.h),
+                            child: const Center(
+                              child: SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Color(0xFF6366F1),
+                                ),
+                              ),
+                            ),
+                          )
+                        else if (_currentTargetOptions.isEmpty)
                           Text(
                             '尚無可選資料',
                             style: TextStyle(fontSize: 12.sp, color: const Color(0xFF9E9E9E)),
@@ -821,8 +1173,7 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                                   });
                                 },
                                 child: Container(
-                                  width: (MediaQuery.of(context).size.width - 92.w) / 3,
-                                  padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 10.h),
+                                  padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 10.h),
                                   decoration: BoxDecoration(
                                     color: isSelected
                                         ? const Color(0xFFF3F2FF)
@@ -847,11 +1198,9 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                                             : const Color(0xFFD1D5DB),
                                       ),
                                       SizedBox(width: 6.w),
-                                      Expanded(
+                                      Flexible(
                                         child: Text(
                                           opt.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
                                             fontSize: 12.sp,
                                             fontWeight: isSelected
@@ -869,13 +1218,14 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                               );
                             }).toList(),
                           ),
+
                       ],
                     ),
                   ),
                 ],
                 SizedBox(height: 28.h),
 
-                // 底部按鈕列：取消 / 確認發布
+                // 底部按鈕列：取消 / 確認發布（或儲存修改）
                 Row(
                   children: [
                     Expanded(
@@ -918,9 +1268,15 @@ class _PublishNoticePageState extends State<PublishNoticePage> {
                               color: Colors.white,
                             ),
                           )
-                              : Icon(Icons.send_outlined, size: 18.sp, color: Colors.white),
+                              : Icon(
+                            _isEditMode ? Icons.save_outlined : Icons.send_outlined,
+                            size: 18.sp,
+                            color: Colors.white,
+                          ),
                           label: Text(
-                            _isSubmitting ? '發布中...' : '確認發布',
+                            _isSubmitting
+                                ? (_isEditMode ? '儲存中...' : '發布中...')
+                                : (_isEditMode ? '儲存修改' : '確認發布'),
                             style: TextStyle(
                               fontSize: 15.sp,
                               fontWeight: FontWeight.bold,

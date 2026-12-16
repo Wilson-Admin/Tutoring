@@ -7,11 +7,15 @@ import 'package:http_parser/http_parser.dart';
 
 import '../共用函式/app_dialog.dart'; // 若 forceLogout 放置的檔案路徑不同請依實際位置調整
 import '../共用函式/app_utils.dart';
+import '../資料結構/AdminNoticeDetailResponse.dart';
+import '../資料結構/AdminNoticeListResponse.dart';
 import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
 import '../資料結構/CreateNoticeResponse.dart';
+import '../資料結構/DeleteNoticeResponse.dart';
+import '../資料結構/NoticeFormOptionsResponse.dart';
 import '../資料結構/NoticeResponse.dart';
 import '../資料結構/Structures.dart';
 import 'package:googleapis_auth/auth_io.dart' as auth;
@@ -26,6 +30,9 @@ class AuthService {
   /// WebApi 通用共用金鑰 (Bearer Token)
   static const String commonToken =
       'a8Kx#P2mQ9!zL4vN7@cR1tY5*uH3jW0sD6fG9%qE2pX8^nB4kM1+Zr7=Cv5Jt0?yU3iO6lA9F2xH8';
+
+  /// 全域使用者名稱通知器（更新名稱時即時通知各頁面刷新）
+  static final ValueNotifier<String> userNameNotifier = ValueNotifier<String>('');
 
   /// 統一自動產生帶有 Authorization Token 的 Headers
   static Map<String, String> _buildHeaders({
@@ -687,10 +694,13 @@ class AuthService {
 
     const encoder = JsonEncoder.withIndent('  ');
 
+    /*
     _log('====== [HTTP REQUEST] 取得聊天室列表 ======\n'
         'URL: $url\n'
         'Method: GET\n'
         'Headers:\n${encoder.convert(headers)}');
+
+     */
 
     try {
       final response = await http
@@ -700,9 +710,12 @@ class AuthService {
       final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
       final prettyResponseBody = encoder.convert(decoded);
 
+      /*
       _log('====== [HTTP RESPONSE] 取得聊天室列表 ======\n'
           'Status Code: ${response.statusCode}\n'
           'Body:\n$prettyResponseBody');
+
+       */
 
       _handleAuthExpired(decoded);
 
@@ -1445,6 +1458,424 @@ class AuthService {
     }
   }
 
+
+
+  /// 取得管理端公告列表 (GET /api/tutoring/notices)
+  /// 可操作等級：A / M / S
+  static Future<AdminNoticeListResponse> getNotices({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/notices';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得管理端公告列表 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得管理端公告列表 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return AdminNoticeListResponse.fromJson(decoded);
+      } else {
+        return AdminNoticeListResponse(
+          success: false,
+          msg: '伺服器回傳格式不正確',
+          data: null,
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得管理端公告列表異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return AdminNoticeListResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+
+  /// 編輯公告 API (PUT /api/tutoring/notices/{noticeNo})
+  /// 可操作等級：A / M / S
+  static Future<CreateNoticeResponse> updateNotice({
+    required String noticeNo,
+    required Map<String, dynamic> noticeData,
+    List<NoticeAttachmentItem> attachments = const [],
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/tutoring/notices/$noticeNo');
+    final request = http.MultipartRequest('PUT', url);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    request.fields['data'] = jsonEncode(noticeData);
+
+    // 若有新增附件，傳入 fileTypes[i]、fileNames[i]、files[i]
+    if (attachments.isNotEmpty) {
+      int idx = 0;
+      for (final item in attachments) {
+        if (item.filePath.isEmpty) continue;
+        request.fields['fileTypes[$idx]'] = item.fileType;
+        request.fields['fileNames[$idx]'] = item.fileName;
+        request.files.add(
+          await http.MultipartFile.fromPath('files[$idx]', item.filePath),
+        );
+        idx++;
+      }
+    }
+
+    _log('====== [HTTP REQUEST] 編輯公告 ======\n'
+        'URL: $url\n'
+        'Method: PUT\n'
+        'Headers: ${request.headers}\n'
+        'Fields: ${request.fields}\n'
+        'Files count: ${request.files.length}');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 20));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 編輯公告 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return CreateNoticeResponse.fromJson(decoded);
+      }
+      return CreateNoticeResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 編輯公告失敗 ======\nError: $e\n$stack');
+      return CreateNoticeResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+  /// 刪除公告 API (DELETE /api/tutoring/notices/{noticeNo})
+  /// 僅 STATUS = S (草稿) 可實體刪除
+  static Future<DeleteNoticeResponse> deleteNotice({
+    required String noticeNo,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/notices/$noticeNo';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 刪除公告 ======\n'
+        'URL: $url\n'
+        'Method: DELETE\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .delete(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 刪除公告 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DeleteNoticeResponse.fromJson(decoded);
+      }
+      return DeleteNoticeResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 刪除公告異常 ======\nError: $e\nStackTrace: $stack');
+      return DeleteNoticeResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+  /// 刪除公告附件 API (DELETE /api/tutoring/notices/{noticeNo}/files/{fileSr})
+  static Future<DeleteNoticeFileResponse> deleteNoticeFile({
+    required String noticeNo,
+    required int fileSr,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/notices/$noticeNo/files/$fileSr';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 刪除公告附件 ======\n'
+        'URL: $url\n'
+        'Method: DELETE\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .delete(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 刪除公告附件 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DeleteNoticeFileResponse.fromJson(decoded);
+      }
+      return DeleteNoticeFileResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 刪除公告附件異常 ======\nError: $e\nStackTrace: $stack');
+      return DeleteNoticeFileResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+  /// 讀取單筆公告 (GET /api/tutoring/notices/{noticeNo})
+  /// 可操作等級：A / M / S
+  static Future<AdminNoticeDetailResponse> getNoticeDetail({
+    required String noticeNo,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/notices/$noticeNo';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 讀取單筆公告 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 讀取單筆公告 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return AdminNoticeDetailResponse.fromJson(decoded);
+      }
+      return AdminNoticeDetailResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 讀取單筆公告異常 ======\nError: $e\nStackTrace: $stack');
+      return AdminNoticeDetailResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+  /// 取得公告表單選項 (GET /api/tutoring/notices/form-options)
+  /// 可操作等級：A / M / S
+  static Future<NoticeFormOptionsResponse> getNoticeFormOptions({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/notices/form-options';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得公告表單選項 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得公告表單選項 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return NoticeFormOptionsResponse.fromJson(decoded);
+      }
+      return NoticeFormOptionsResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        data: null,
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得公告表單選項異常 ======\nError: $e\nStackTrace: $stack');
+      return NoticeFormOptionsResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+  /// 變更使用者名稱 API (PUT /api/tutoring/users/name)
+  /// 可操作等級：A / M / S / T / P
+  /// 變更使用者名稱 API (PUT /api/tutoring/users/name)
+  /// 可操作等級：A / M / S / T / P
+  static Future updateUserName({
+    required String userNm,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/users/name';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+    final requestBody = {
+      'userNm': userNm,
+    };
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 變更使用者名稱 ======\n'
+        'URL: $url\n'
+        'Method: PUT\n'
+        'Headers:\n${encoder.convert(headers)}\n'
+        'Body:\n${encoder.convert(requestBody)}');
+
+    try {
+      final response = await http
+          .put(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode(requestBody),
+      )
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 變更使用者名稱 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map) {
+        return decoded;
+      } else {
+        return {
+          "success": false,
+          "msg": "伺服器回傳格式不正確",
+          "data": null,
+        };
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 變更使用者名稱發生異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return {
+        "success": false,
+        "msg": "網路連線失敗，請檢查網路狀態或稍後再試。",
+        "data": null,
+      };
+    }
+  }
 
 }
 

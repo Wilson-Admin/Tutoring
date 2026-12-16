@@ -21,15 +21,28 @@ class TeacherSettingsPage extends StatefulWidget {
 }
 
 class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
+  static const Color _primaryPurple = Color(0xFF6E5EFF);
+  static const Color _lightLavender = Color(0xFFE5E2FF);
+  static const Color _phraseLavender = Color(0xFFD6D3FF);
+  static const Color _softGrayBg = Color(0xFFF4F4F6);
+  static const Color _dividerColor = Color(0xFFF0F0F2);
+
   int _tabIndex = 0; // 0: 帳號相關, 1: 個人資訊
   final TextEditingController _customPhraseController = TextEditingController();
   final TextEditingController _accountController = TextEditingController();
+  final TextEditingController _nameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   final TextEditingController _newPasswordController = TextEditingController();
+  final FocusNode _nameFocusNode = FocusNode();
 
-  // 密碼可見性控制
+  // 密碼可見性與展開控制
   bool _obscurePassword = true;
   bool _obscureNewPassword = true;
+  bool _showPasswordFields = false;
+
+  // 即時訊息通知開關
+  bool _enableInstantNotification = false;
+  bool _isUpdatingFcm = false;
 
   String _userNm = '';
   String _userNo = '';
@@ -38,13 +51,13 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
   String _tel = '';
   String _email = '';
   String _picLink = '';
-  String _signLink = ''; // 👈 預設簽名圖片網址
+  String _signLink = ''; // 預設簽名圖片網址
   String _xApiKey = '';
   String _roleCode = 'T';
 
   File? _localSelectedImage;
-  Uint8List? _newSignatureBytes; // 👈 老師本次手寫暫存的簽名 Bytes
-  bool _hasNewSignature = false; // 👈 是否有修改簽名標記
+  Uint8List? _newSignatureBytes; // 老師本次手寫暫存的簽名 Bytes
+  bool _hasNewSignature = false; // 是否有修改簽名標記
 
   bool _isUploadingPhoto = false;
   bool _isSaving = false;
@@ -67,9 +80,12 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
 
   Future<void> _loadTeacherInfo() async {
     final prefs = await SharedPreferences.getInstance();
+    final rawFcm = (prefs.getString('fcm_token') ?? '').trim();
+    final hasFcm = rawFcm.isNotEmpty && rawFcm.toLowerCase() != 'null';
+
     setState(() {
       _userNo = prefs.getString('user_no') ?? prefs.getString('saved_user_phone') ?? '';
-      _userNm = prefs.getString('user_nm') ?? '';
+      _userNm = prefs.getString('user_nm') ?? prefs.getString('userNm') ?? '';
       _picLink = prefs.getString('picLink') ?? '';
       _signLink = prefs.getString('signLink') ?? prefs.getString('sign_link') ?? '';
       _schoolName = prefs.getString('school_name') ?? prefs.getString('school_nm') ?? '';
@@ -77,8 +93,10 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
       _email = prefs.getString('email') ?? '';
       _xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       _roleCode = prefs.getString('role_code') ?? 'T';
+      _enableInstantNotification = hasFcm;
 
       _accountController.text = _userNo;
+      _nameController.text = _userNm;
     });
   }
 
@@ -96,6 +114,114 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     return '${AuthService.baseUrl}/$rawLink';
   }
 
+  // ==================== 推播開關切換 ====================
+  Future<void> _toggleInstantNotification(bool value) async {
+    if (_isUpdatingFcm) return;
+
+    final previousValue = _enableInstantNotification;
+    setState(() {
+      _enableInstantNotification = value;
+      _isUpdatingFcm = true;
+    });
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+
+      if (value) {
+        // FALSE -> TRUE：請求權限、取得 Token 並呼叫寫入 FCM API
+        final settings = await FirebaseMessaging.instance.requestPermission(
+          alert: true,
+          badge: true,
+          sound: true,
+        );
+
+        if (settings.authorizationStatus == AuthorizationStatus.denied) {
+          if (mounted) {
+            setState(() => _enableInstantNotification = previousValue);
+            AppDialog.show(
+              title: '提示',
+              message: '尚未允許系統通知權限，請至手機設定開啟通知。',
+            );
+          }
+          return;
+        }
+
+        final fcmToken = await FirebaseMessaging.instance.getToken();
+        if (fcmToken == null || fcmToken.isEmpty) {
+          if (mounted) {
+            setState(() => _enableInstantNotification = previousValue);
+            AppDialog.show(
+              title: '提示',
+              message: '目前無法取得通知憑證，請稍後再試。',
+            );
+          }
+          return;
+        }
+
+        final res = await AuthService.updateFcmToken(
+          fcmToken: fcmToken,
+          userNo: _userNo,
+          xApiKey: _xApiKey,
+          roleCode: _roleCode,
+        );
+
+        if (!mounted) return;
+
+        if (res['success'] == true) {
+          await prefs.setString('fcm_token', fcmToken);
+          await prefs.setBool('enable_instant_notification', true);
+        } else {
+          setState(() => _enableInstantNotification = previousValue);
+          final msg = res['msg']?.toString() ?? '';
+          final isAuthExpired = msg.contains('X-API-Key') || msg.contains('已過期');
+          if (!isAuthExpired) {
+            AppDialog.show(
+              title: '開啟通知失敗',
+              message: msg.isEmpty ? '更新通知設定失敗，請稍後再試。' : msg,
+            );
+          }
+        }
+      } else {
+        // TRUE -> FALSE：呼叫移除 FCM API
+        final res = await AuthService.deleteFcmToken(
+          userNo: _userNo,
+          xApiKey: _xApiKey,
+          roleCode: _roleCode,
+        );
+
+        if (!mounted) return;
+
+        if (res['success'] == true) {
+          await prefs.setString('fcm_token', '');
+          await prefs.setBool('enable_instant_notification', false);
+        } else {
+          setState(() => _enableInstantNotification = previousValue);
+          final msg = res['msg']?.toString() ?? '';
+          final isAuthExpired = msg.contains('X-API-Key') || msg.contains('已過期');
+          if (!isAuthExpired) {
+            AppDialog.show(
+              title: '關閉通知失敗',
+              message: msg.isEmpty ? '關閉通知失敗，請稍後再試。' : msg,
+            );
+          }
+        }
+      }
+    } catch (e) {
+      debugPrint('[FCM] 切換推播開關異常: $e');
+      if (mounted) {
+        setState(() => _enableInstantNotification = previousValue);
+        AppDialog.show(
+          title: '異常',
+          message: '更新通知設定發生異常，請稍後再試。',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingFcm = false);
+      }
+    }
+  }
+
   Future<void> _showImagePickerModal() async {
     if (_isUploadingPhoto) return;
 
@@ -110,7 +236,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           child: Wrap(
             children: [
               ListTile(
-                leading: const Icon(Icons.photo_camera, color: Color(0xFF6C63FF)),
+                leading: const Icon(Icons.photo_camera, color: _primaryPurple),
                 title: const Text('拍照'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -280,7 +406,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     final Uint8List? signatureResult = await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (context) => const AppSignaturePage(title: '老師簽名'), // 👈 改呼共用並指定老師標題
+        builder: (context) => const AppSignaturePage(title: '老師簽名'),
       ),
     );
 
@@ -352,13 +478,24 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     }
   }
 
-  /// 儲存設定（包含：上傳更新簽名、FCM Token 更新與變更密碼）
+  /// 儲存設定（包含：變更使用者名稱、上傳更新簽名、FCM Token 更新與變更密碼）
   Future<void> _handleSaveSettings() async {
     if (_isSaving) return;
+    FocusManager.instance.primaryFocus?.unfocus();
 
     final account = _accountController.text.trim();
+    final updatedName = _nameController.text.trim();
     final oldPassword = _passwordController.text.trim();
     final newPassword = _newPasswordController.text.trim();
+
+    // 先檢查使用者名稱是否為空
+    if (updatedName.isEmpty) {
+      AppDialog.show(
+        title: '請輸入名稱',
+        message: '使用者名稱不可為空。',
+      );
+      return;
+    }
 
     final alphaNumericRegex = RegExp(r'^[a-zA-Z0-9]+$');
 
@@ -370,6 +507,8 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
       return;
     }
 
+    final bool hasNameChange = updatedName != _userNm;
+    final bool hadNewSignature = _hasNewSignature && _newSignatureBytes != null;
     final bool hasPasswordChange = oldPassword.isNotEmpty || newPassword.isNotEmpty;
 
     if (hasPasswordChange) {
@@ -411,14 +550,60 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     });
 
     try {
-      // 1. 若有手寫新簽名，呼叫簽名上傳 API
-      if (_hasNewSignature && _newSignatureBytes != null) {
+      String? nameSuccessMsg;
+
+      // 1. 確定使用者名稱真的有修改才呼叫變更名稱 API
+      if (hasNameChange) {
+        final nameRes = await AuthService.updateUserName(
+          userNm: updatedName,
+          userNo: _userNo,
+          xApiKey: _xApiKey,
+          roleCode: _roleCode,
+        );
+
+        if (!mounted) return;
+
+        if (nameRes['success'] == true) {
+          final data = nameRes['data'];
+          final returnedName = (data is Map ? data['userNm'] : null)?.toString().trim() ?? '';
+          final finalName = returnedName.isNotEmpty ? returnedName : updatedName;
+
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('user_nm', finalName);
+          await prefs.setString('userNm', finalName);
+
+          // 通知其他已開啟頁面即時刷新名稱
+          AuthService.userNameNotifier.value = finalName;
+
+          setState(() {
+            _userNm = finalName;
+            _nameController.text = finalName;
+          });
+
+          nameSuccessMsg = nameRes['msg']?.toString();
+        } else {
+          final msg = nameRes['msg']?.toString() ?? '';
+          final isAuthExpired = msg.contains('X-API-Key') || msg.contains('已過期');
+          if (!isAuthExpired) {
+            AppDialog.show(
+              title: '名稱變更失敗',
+              message: msg.isEmpty ? '使用者名稱變更失敗，請稍後再試。' : msg,
+            );
+          }
+          return;
+        }
+      }
+
+      // 2. 若有手寫新簽名，呼叫簽名上傳 API
+      if (hadNewSignature) {
         final signRes = await AuthService.uploadSignature(
           imageBytes: _newSignatureBytes!,
           userNo: _userNo,
           xApiKey: _xApiKey,
           roleCode: _roleCode,
         );
+
+        if (!mounted) return;
 
         if (signRes['success'] == true) {
           final data = signRes['data'];
@@ -441,31 +626,33 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
         }
       }
 
-      // 2. 同步更新 FCM Token
-      String? fcmToken;
-      try {
-        fcmToken = await FirebaseMessaging.instance.getToken();
-      } catch (e) {
-        debugPrint('[FCM] 取得 Token 失敗: $e');
-      }
+      // 3. 僅在推播開關為開啟狀態時同步更新 FCM Token
+      if (_enableInstantNotification) {
+        String? fcmToken;
+        try {
+          fcmToken = await FirebaseMessaging.instance.getToken();
+        } catch (e) {
+          debugPrint('[FCM] 取得 Token 失敗: $e');
+        }
 
-      if (fcmToken != null && fcmToken.isNotEmpty) {
-        final fcmRes = await AuthService.updateFcmToken(
-          fcmToken: fcmToken,
-          userNo: _userNo,
-          xApiKey: _xApiKey,
-          roleCode: _roleCode,
-        );
+        if (fcmToken != null && fcmToken.isNotEmpty) {
+          final fcmRes = await AuthService.updateFcmToken(
+            fcmToken: fcmToken,
+            userNo: _userNo,
+            xApiKey: _xApiKey,
+            roleCode: _roleCode,
+          );
 
-        if (fcmRes['success'] == true) {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setString('fcm_token', fcmToken);
+          if (fcmRes['success'] == true) {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('fcm_token', fcmToken);
+          }
         }
       }
 
       if (!mounted) return;
 
-      // 3. 處理變更密碼
+      // 4. 處理變更密碼
       if (hasPasswordChange) {
         final res = await AuthService.changePassword(
           userNo: _userNo,
@@ -513,9 +700,13 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
         }
       }
 
+      final successMessage = (hasNameChange && !hadNewSignature && (nameSuccessMsg?.isNotEmpty ?? false))
+          ? nameSuccessMsg!
+          : '設定已成功儲存';
+
       AppDialog.show(
         title: '提示',
-        message: '設定已成功儲存',
+        message: successMessage,
       );
     } catch (e) {
       if (mounted) {
@@ -537,8 +728,10 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
   void dispose() {
     _customPhraseController.dispose();
     _accountController.dispose();
+    _nameController.dispose();
     _passwordController.dispose();
     _newPasswordController.dispose();
+    _nameFocusNode.dispose();
     super.dispose();
   }
 
@@ -573,6 +766,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
         debugPrint('[FCM] 登出移除 FCM 異常: $e');
       }
 
+      AuthService.userNameNotifier.value = '';
       final prefs = await SharedPreferences.getInstance();
 
       final isRemembered = prefs.getBool('saved_remember_me') ?? false;
@@ -611,13 +805,20 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF7F9FC),
-      // 加上 AppBar 讓使用者可以返回上一頁
+      backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: const Color(0xFFF7F9FC),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.black),
-        title: Text('設定', style: TextStyle(color: Colors.black, fontSize: 18.sp, fontWeight: FontWeight.bold)),
+        title: Text(
+          '設定',
+          style: TextStyle(
+            color: Colors.black,
+            fontSize: 18.sp,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
       ),
       body: SafeArea(
         child: GestureDetector(
@@ -633,7 +834,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
                     minWidth: constraints.maxWidth,
                   ),
                   child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 24.w, vertical: 16.h),
+                    padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -643,21 +844,21 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
                               child: _buildTabButton(
                                 title: '帳號相關',
                                 index: 0,
-                                activeColor: const Color(0xFFC7C5FD),
-                                activeTextColor: const Color(0xFF4B39EF),
-                                inactiveColor: const Color(0xFFDCDAFE),
-                                inactiveTextColor: const Color(0xFF6C63FF),
+                                activeColor: _primaryPurple,
+                                activeTextColor: Colors.white,
+                                inactiveColor: _lightLavender,
+                                inactiveTextColor: _primaryPurple,
                               ),
                             ),
-                            SizedBox(width: 12.w),
+                            SizedBox(width: 10.w),
                             Expanded(
                               child: _buildTabButton(
                                 title: '個人資訊',
                                 index: 1,
                                 activeColor: const Color(0xFF00B074),
                                 activeTextColor: Colors.white,
-                                inactiveColor: const Color(0xFFD6F5E8),
-                                inactiveTextColor: const Color(0xFF00B074),
+                                inactiveColor: const Color(0xFFD2F7E6),
+                                inactiveTextColor: const Color(0xFF1BB383),
                               ),
                             ),
                           ],
@@ -688,7 +889,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16.r),
+        borderRadius: BorderRadius.circular(14.r),
         onTap: () {
           FocusManager.instance.primaryFocus?.unfocus();
           setState(() {
@@ -696,17 +897,17 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           });
         },
         child: Ink(
-          height: 48.h,
+          height: 46.h,
           decoration: BoxDecoration(
             color: isSelected ? activeColor : inactiveColor,
-            borderRadius: BorderRadius.circular(16.r),
+            borderRadius: BorderRadius.circular(14.r),
           ),
           child: Center(
             child: Text(
               title,
               style: TextStyle(
                 color: isSelected ? activeTextColor : inactiveTextColor,
-                fontSize: 16.sp,
+                fontSize: 15.sp,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -723,96 +924,238 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildSectionHeader('帳號'),
-        SizedBox(height: 8.h),
-        _buildInputField(controller: _accountController),
-        SizedBox(height: 20.h),
-        _buildSectionHeader('密碼'),
-        SizedBox(height: 8.h),
-        _buildInputField(
-          controller: _passwordController,
-          isPassword: true,
-          obscureText: _obscurePassword,
-          onToggleVisibility: () {
-            setState(() {
-              _obscurePassword = !_obscurePassword;
-            });
-          },
-        ),
-        SizedBox(height: 20.h),
-        _buildSectionHeader('修改密碼'),
-        SizedBox(height: 8.h),
-        _buildInputField(
-          controller: _newPasswordController,
-          isPassword: true,
-          obscureText: _obscureNewPassword,
-          onToggleVisibility: () {
-            setState(() {
-              _obscureNewPassword = !_obscureNewPassword;
-            });
-          },
-        ),
-        SizedBox(height: 20.h),
-
-        // ─── 預設簽名區塊 ───
-        _buildSectionHeader('預設簽名'),
-        SizedBox(height: 8.h),
-        Container(
-          height: 140.h,
-          width: double.infinity,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20.r),
-            border: Border.all(color: const Color(0xFFB0B0B0), width: 1.0),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: _newSignatureBytes != null
-              ? Image.memory(
-            _newSignatureBytes!,
-            fit: BoxFit.contain,
-          )
-              : (formattedSignUrl.isNotEmpty
-              ? Image.network(
-            formattedSignUrl,
-            fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const Center(
-              child: Text(
-                '尚未設定簽名',
-                style: TextStyle(color: Color(0xFFBDBDBD)),
-              ),
-            ),
-          )
-              : const Center(
-            child: Text(
-              '尚未設定簽名',
-              style: TextStyle(color: Color(0xFFBDBDBD)),
-            ),
-          )),
-        ),
-        SizedBox(height: 10.h),
-        Align(
-          alignment: Alignment.centerLeft,
+        // ─── 1. 置中大頭照（點擊更換、長按刪除） ───
+        Center(
           child: GestureDetector(
-            onTap: _openSignaturePage,
-            child: Container(
-              padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 8.h),
-              decoration: BoxDecoration(
-                color: const Color(0xFF6C63FF),
-                borderRadius: BorderRadius.circular(18.r),
+            onTap: _showImagePickerModal,
+            onLongPress: _deletePhoto,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: 120.w,
+                  height: 120.w,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white,
+                    border: Border.all(color: Colors.white, width: 3.5.w),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.14),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: ClipOval(
+                    child: Container(
+                      color: const Color(0xFFE1DEFA),
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (_localSelectedImage != null)
+                            Image.file(
+                              _localSelectedImage!,
+                              fit: BoxFit.cover,
+                            )
+                          else if (formattedUrl.isNotEmpty)
+                            Image.network(
+                              formattedUrl,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Icon(
+                                Icons.add,
+                                size: 46.sp,
+                                color: Colors.white,
+                              ),
+                            )
+                          else
+                            Icon(
+                              Icons.add,
+                              size: 46.sp,
+                              color: Colors.white,
+                            ),
+                          if (_isUploadingPhoto)
+                            Container(
+                              color: Colors.black.withOpacity(0.4),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 24.w,
+                                  height: 24.w,
+                                  child: const CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                // 右下角紫色相機徽章
+                Positioned(
+                  right: 2.w,
+                  bottom: 2.w,
+                  child: Container(
+                    width: 32.w,
+                    height: 32.w,
+                    decoration: const BoxDecoration(
+                      color: _primaryPurple,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.camera_alt_outlined,
+                      size: 18.sp,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SizedBox(height: 26.h),
+
+        // ─── 2. 帳號區塊 ───
+        _buildSectionHeader('帳號'),
+        SizedBox(height: 12.h),
+        _buildPillTextField(
+          controller: _accountController,
+          backgroundColor: _softGrayBg,
+          textColor: const Color(0xFF757575),
+        ),
+
+        _buildSectionDivider(),
+
+        // ─── 3. 名稱區塊 ───
+        _buildSectionHeader('名稱'),
+        SizedBox(height: 12.h),
+        _buildPillTextField(
+          controller: _nameController,
+          focusNode: _nameFocusNode,
+          backgroundColor: _lightLavender,
+          textColor: const Color(0xFF333333),
+          trailing: GestureDetector(
+            onTap: () => _nameFocusNode.requestFocus(),
+            child: Icon(
+              Icons.edit_outlined,
+              color: _primaryPurple,
+              size: 22.sp,
+            ),
+          ),
+        ),
+        SizedBox(height: 18.h),
+
+        // ─── 4. 修改密碼膠囊按鈕（點擊展開原密碼輸入欄位） ───
+        GestureDetector(
+          onTap: () {
+            FocusManager.instance.primaryFocus?.unfocus();
+            setState(() {
+              _showPasswordFields = !_showPasswordFields;
+            });
+          },
+          child: Container(
+            height: 50.h,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(25.r),
+              border: Border.all(color: _primaryPurple, width: 1.1),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              '修改密碼',
+              style: TextStyle(
+                color: _primaryPurple,
+                fontSize: 16.sp,
+                fontWeight: FontWeight.bold,
               ),
-              child: Text(
-                '修改簽名',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 14.sp,
-                  fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        AnimatedCrossFade(
+          duration: const Duration(milliseconds: 220),
+          crossFadeState: _showPasswordFields
+              ? CrossFadeState.showSecond
+              : CrossFadeState.showFirst,
+          firstChild: const SizedBox.shrink(),
+          secondChild: Padding(
+            padding: EdgeInsets.only(top: 16.h),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildInputField(
+                  controller: _passwordController,
+                  hintText: '請輸入目前密碼',
+                  isPassword: true,
+                  obscureText: _obscurePassword,
+                  onToggleVisibility: () {
+                    setState(() {
+                      _obscurePassword = !_obscurePassword;
+                    });
+                  },
+                ),
+                SizedBox(height: 12.h),
+                _buildInputField(
+                  controller: _newPasswordController,
+                  hintText: '請輸入新密碼',
+                  isPassword: true,
+                  obscureText: _obscureNewPassword,
+                  onToggleVisibility: () {
+                    setState(() {
+                      _obscureNewPassword = !_obscureNewPassword;
+                    });
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        _buildSectionDivider(),
+
+        // ─── 5. 預設簽名區塊（點擊簽名框開啟手寫簽名頁） ───
+        _buildSectionHeader('預設簽名'),
+        SizedBox(height: 12.h),
+        GestureDetector(
+          onTap: _openSignaturePage,
+          child: Container(
+            height: 145.h,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18.r),
+              border: Border.all(color: const Color(0xFFBDBDBD), width: 1.0),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: _newSignatureBytes != null
+                ? Image.memory(
+              _newSignatureBytes!,
+              fit: BoxFit.contain,
+            )
+                : (formattedSignUrl.isNotEmpty
+                ? Image.network(
+              formattedSignUrl,
+              fit: BoxFit.contain,
+              errorBuilder: (_, __, ___) => const Center(
+                child: Text(
+                  '點擊設定簽名',
+                  style: TextStyle(color: Color(0xFFD0D0D0)),
                 ),
               ),
-            ),
+            )
+                : const Center(
+              child: Text(
+                '點擊設定簽名',
+                style: TextStyle(color: Color(0xFFD0D0D0)),
+              ),
+            )),
           ),
         ),
-        SizedBox(height: 24.h),
+        SizedBox(height: 18.h),
 
+        // ─── 6. 聯絡簿/作業 常用片語按鈕 ───
         GestureDetector(
           onTap: () {
             Navigator.push(
@@ -822,113 +1165,71 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           },
           child: Container(
             width: double.infinity,
-            height: 50.h,
+            height: 54.h,
             decoration: BoxDecoration(
-              color: const Color(0xFFD4D2FE), // 👈 與設計圖一致的淡紫色底
-              borderRadius: BorderRadius.circular(16.r),
+              color: _phraseLavender,
+              borderRadius: BorderRadius.circular(14.r),
             ),
             alignment: Alignment.center,
             child: Text(
               '聯絡簿/作業 常用片語',
               style: TextStyle(
-                color: const Color(0xFF6C63FF),
-                fontSize: 15.sp,
+                color: _primaryPurple,
+                fontSize: 16.sp,
                 fontWeight: FontWeight.bold,
               ),
             ),
           ),
         ),
-        SizedBox(height: 24.h),
 
-        // 預設大頭照標題
-        Text(
-          '預設大頭照',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 20.sp,
-            fontWeight: FontWeight.w900,
-            color: const Color(0xFF1E1E1E),
+        _buildSectionDivider(),
+
+        // ─── 7. 即時接收訊息通知開關列 ───
+        Container(
+          height: 54.h,
+          padding: EdgeInsets.symmetric(horizontal: 20.w),
+          decoration: BoxDecoration(
+            color: _softGrayBg,
+            borderRadius: BorderRadius.circular(27.r),
           ),
-        ),
-        SizedBox(height: 18.h),
-        // 👈 【修改處】刪除了原右側「更換照片 / 刪除照片」按鈕區，大頭照置中，並加上長按刪除事件
-        Center(
-          child: Column(
+          child: Row(
             children: [
-              GestureDetector(
-                onTap: _showImagePickerModal, // 點擊: 更換大頭照
-                onLongPress: _deletePhoto,     // 👈【修改處】長按: 跳出刪除確認 AppDialog
-                child: Container(
-                  width: 110.w,
-                  height: 110.w,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFD5D5D5),
-                    shape: BoxShape.circle,
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (_localSelectedImage != null)
-                        Image.file(
-                          _localSelectedImage!,
-                          fit: BoxFit.cover,
-                        )
-                      else if (formattedUrl.isNotEmpty)
-                        Image.network(
-                          formattedUrl,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Icon(
-                            Icons.add,
-                            size: 48.sp,
-                            color: Colors.white,
-                          ),
-                        )
-                      else
-                        Icon(
-                          Icons.add,
-                          size: 48.sp,
-                          color: Colors.white,
-                        ),
-                      if (_isUploadingPhoto)
-                        Container(
-                          color: Colors.black.withOpacity(0.4),
-                          child: Center(
-                            child: SizedBox(
-                              width: 24.w,
-                              height: 24.w,
-                              child: const CircularProgressIndicator(
-                                strokeWidth: 2.5,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+              Icon(
+                Icons.campaign_rounded,
+                color: _primaryPurple,
+                size: 28.sp,
+              ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12.w),
+                  child: Text(
+                    '即時接收訊息通知',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14.sp,
+                      color: const Color(0xFF555555),
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
-              SizedBox(height: 8.h),
-              Text(
-                '長按大頭照可刪除',
-                style: TextStyle(
-                  fontSize: 12.sp,
-                  color: const Color(0xFF757575),
-                  fontWeight: FontWeight.w500,
-                ),
+              _buildCustomSwitch(
+                value: _enableInstantNotification,
+                isLoading: _isUpdatingFcm,
+                onChanged: _toggleInstantNotification,
               ),
             ],
           ),
         ),
-        SizedBox(height: 32.h),
+        SizedBox(height: 28.h),
 
-        // 測試推播按鈕
+        // ─── 8. 原有功能按鈕（測試推播、儲存、登出） ───
         OutlinedButton.icon(
           onPressed: _isTestingFcm ? null : _handleTestFcm,
           style: OutlinedButton.styleFrom(
-            side: const BorderSide(color: Color(0xFF4B39EF), width: 1.5),
+            side: const BorderSide(color: _primaryPurple, width: 1.2),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24.r),
+              borderRadius: BorderRadius.circular(25.r),
             ),
             padding: EdgeInsets.symmetric(vertical: 13.h),
           ),
@@ -938,33 +1239,32 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
             height: 18.w,
             child: const CircularProgressIndicator(
               strokeWidth: 2,
-              color: Color(0xFF4B39EF),
+              color: _primaryPurple,
             ),
           )
               : Icon(
             Icons.send_rounded,
-            color: const Color(0xFF4B39EF),
+            color: _primaryPurple,
             size: 20.sp,
           ),
           label: Text(
             _isTestingFcm ? '發送推播中…' : '發送 Google 官方測試推播',
             style: TextStyle(
               fontSize: 15.sp,
-              color: const Color(0xFF4B39EF),
+              color: _primaryPurple,
               fontWeight: FontWeight.bold,
             ),
           ),
         ),
         SizedBox(height: 14.h),
 
-        // 儲存設定按鈕
         ElevatedButton(
           onPressed: _isSaving ? null : _handleSaveSettings,
           style: ElevatedButton.styleFrom(
-            backgroundColor: const Color(0xFF6C63FF),
+            backgroundColor: _primaryPurple,
             elevation: 0,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(24.r),
+              borderRadius: BorderRadius.circular(25.r),
             ),
             padding: EdgeInsets.symmetric(vertical: 14.h),
           ),
@@ -986,24 +1286,129 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
             ),
           ),
         ),
-        SizedBox(height: 16.h),
+        SizedBox(height: 14.h),
 
-        // 登出按鈕
         Center(
           child: TextButton(
             onPressed: _handleLogout,
             child: Text(
               '登出',
               style: TextStyle(
-                fontSize: 18.sp,
+                fontSize: 17.sp,
                 color: Colors.black,
                 fontWeight: FontWeight.w900,
               ),
             ),
           ),
         ),
-        SizedBox(height: 24.h),
+        SizedBox(height: 20.h),
       ],
+    );
+  }
+
+  Widget _buildSectionDivider() {
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: 18.h),
+      child: const Divider(
+        height: 1,
+        thickness: 1,
+        color: _dividerColor,
+      ),
+    );
+  }
+
+  Widget _buildPillTextField({
+    required TextEditingController controller,
+    required Color backgroundColor,
+    required Color textColor,
+    FocusNode? focusNode,
+    Widget? trailing,
+  }) {
+    return Container(
+      height: 50.h,
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(25.r),
+      ),
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: trailing != null ? 44.w : 20.w),
+            child: TextField(
+              controller: controller,
+              focusNode: focusNode,
+              textAlign: TextAlign.center,
+              textAlignVertical: TextAlignVertical.center,
+              style: TextStyle(
+                fontSize: 16.sp,
+                color: textColor,
+                fontWeight: FontWeight.w500,
+              ),
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ),
+          ),
+          if (trailing != null)
+            Positioned(
+              right: 18.w,
+              child: trailing,
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomSwitch({
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    bool isLoading = false,
+  }) {
+    return GestureDetector(
+      onTap: isLoading ? null : () => onChanged(!value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        width: 54.w,
+        height: 28.h,
+        padding: EdgeInsets.all(3.w),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(14.r),
+          color: value ? const Color(0xFF8378FF) : const Color(0xFFD0D0D5),
+          boxShadow: [
+            BoxShadow(
+              color: (value ? const Color(0xFF8378FF) : Colors.black).withOpacity(0.18),
+              blurRadius: 4,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 200),
+          alignment: value ? Alignment.centerRight : Alignment.centerLeft,
+          child: Container(
+            width: 22.w,
+            height: 22.w,
+            decoration: const BoxDecoration(
+              shape: BoxShape.circle,
+              color: Colors.white,
+            ),
+            child: isLoading
+                ? Padding(
+              padding: EdgeInsets.all(4.w),
+              child: const CircularProgressIndicator(
+                strokeWidth: 2,
+                color: Color(0xFF8378FF),
+              ),
+            )
+                : null,
+          ),
+        ),
+      ),
     );
   }
 
@@ -1088,7 +1493,6 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
-                        // 👈 【修改處】將個人資訊 tab 的大頭貼亦加上 onLongPress 長按刪除與點擊拍照更換功能，提供一致體驗
                         GestureDetector(
                           onTap: _showImagePickerModal,
                           onLongPress: _deletePhoto,
@@ -1139,7 +1543,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
                               ],
                             ),
                           ),
-                        )
+                        ),
                       ],
                     ),
                   ],
@@ -1251,7 +1655,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
         style: TextStyle(
           fontSize: 16.sp,
           fontWeight: FontWeight.w900,
-          color: const Color(0xFF1E1E1E),
+          color: Colors.black,
         ),
       ),
     );
@@ -1259,16 +1663,16 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
 
   Widget _buildInputField({
     required TextEditingController controller,
+    String? hintText,
     bool isPassword = false,
     bool obscureText = false,
     VoidCallback? onToggleVisibility,
   }) {
     return Container(
-      height: 48.h,
+      height: 50.h,
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16.r),
-        border: Border.all(color: const Color(0xFFB0B0B0), width: 0.8),
+        color: _softGrayBg,
+        borderRadius: BorderRadius.circular(25.r),
       ),
       child: Center(
         child: TextField(
@@ -1278,10 +1682,15 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           style: TextStyle(fontSize: 14.sp),
           decoration: InputDecoration(
             isDense: true,
+            hintText: hintText,
+            hintStyle: TextStyle(
+              fontSize: 14.sp,
+              color: const Color(0xFF9E9E9E),
+            ),
             border: InputBorder.none,
             enabledBorder: InputBorder.none,
             focusedBorder: InputBorder.none,
-            contentPadding: EdgeInsets.symmetric(horizontal: 16.w),
+            contentPadding: EdgeInsets.symmetric(horizontal: 20.w),
             suffixIcon: isPassword
                 ? IconButton(
               icon: Icon(

@@ -3,6 +3,7 @@ import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
 import '../共用函式/CurvedNavigationBar/curved_navigation_bar.dart';
+import '../共用函式/fcm_prompt_dialog.dart';
 import 'teacher_contact_interaction_page.dart';
 import 'teacher_notification_page.dart';
 import 'teacher_settings_page.dart';
@@ -16,26 +17,83 @@ class TeacherHomePage extends StatefulWidget {
   State<TeacherHomePage> createState() => _TeacherHomePageState();
 }
 
-// 記得 import 您的 CurvedNavigationBar 檔案，例如：
-// import 'curved_navigation_bar.dart';
-
 class _TeacherHomePageState extends State<TeacherHomePage> {
-  int _currentIndex = 0; // 預設選中 2: 學生管理 (首頁)[cite: 9]
-  int _unreadChatTotal = 0; // 儲存聯絡互動未讀總數[cite: 9]
+  int _currentIndex = 0; // 預設選中 0: 首頁
+  int _unreadChatTotal = 0; // 儲存聯絡互動未讀總數
+  String _roleCode = ''; // 儲存使用者角色代碼 (T: 老師)
+
+  late String _userName;
 
   @override
   void initState() {
     super.initState();
+
+    _userName = widget.userName;
+    if (AuthService.userNameNotifier.value.isEmpty) {
+      AuthService.userNameNotifier.value = widget.userName;
+    }
+    AuthService.userNameNotifier.addListener(_onUserNameChanged);
+    _syncUserNameFromPrefs();
+
     _fetchChatUnreadTotal();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndPromptFcm();
+    });
   }
 
-  /// 呼叫聊天室 API 取得未讀訊息總數[cite: 9]
+  @override
+  void dispose() {
+    AuthService.userNameNotifier.removeListener(_onUserNameChanged);
+    super.dispose();
+  }
+
+  /// 檢查 FCM 是否為空；為空時詢問是否開啟通知，選 YES 寫入 FCM，選 NO 關閉視窗
+  /// 檢查 FCM 是否為空；為空時顯示老師端通知設定視窗
+  Future<void> _checkAndPromptFcm() async {
+    await FcmPromptDialog.checkAndShow(
+      context: context,
+      isParent: false,
+      defaultRoleCode: 'T',
+    );
+  }
+
+  void _onUserNameChanged() {
+    final latestName = AuthService.userNameNotifier.value.trim();
+    if (mounted && latestName.isNotEmpty && latestName != _userName) {
+      setState(() {
+        _userName = latestName;
+      });
+    }
+  }
+
+  Future<void> _syncUserNameFromPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedName = (prefs.getString('user_nm') ?? prefs.getString('userNm') ?? '').trim();
+    if (mounted && savedName.isNotEmpty && savedName != _userName) {
+      setState(() {
+        _userName = savedName;
+      });
+      if (AuthService.userNameNotifier.value != savedName) {
+        AuthService.userNameNotifier.value = savedName;
+      }
+    }
+  }
+
+  /// 呼叫聊天室 API 取得未讀訊息總數
+  /// 呼叫聊天室 API 取得未讀訊息總數
   Future<void> _fetchChatUnreadTotal() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
       final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'T';
+
+      if (mounted && _roleCode != roleCode) {
+        setState(() {
+          _roleCode = roleCode;
+        });
+      }
 
       final res = await AuthService.getChats(
         userNo: userNo,
@@ -55,7 +113,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
 
   @override
   Widget build(BuildContext context) {
-    // 將未讀總數轉為文字[cite: 9]
+    // 將未讀總數轉為文字
     final chatBadgeText = _unreadChatTotal > 0
         ? (_unreadChatTotal > 99 ? '99+' : _unreadChatTotal.toString())
         : null;
@@ -65,25 +123,25 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
       onTap: () => FocusScope.of(context).unfocus(),
       child: Scaffold(
         backgroundColor: const Color(0xFFF9FAFC),
-        resizeToAvoidBottomInset: false, // 鍵盤彈出時不改變 Scaffold 尺寸[cite: 9]
+        resizeToAvoidBottomInset: false, // 鍵盤彈出時不改變 Scaffold 尺寸
 
-        // 使用 CurvedNavigationBar 作為底部導航列[cite: 5]
+        // 使用 CurvedNavigationBar 作為底部導航列
         bottomNavigationBar: CurvedNavigationBar(
           index: _currentIndex,
-          // 注意：套件源碼限制 height 最大值為 75.0[cite: 5]
+          // 注意：套件源碼限制 height 最大值為 75.0
           height: 65.0,
-          // backgroundColor 必須與 Scaffold 相同，凹槽處才會完美融合[cite: 5]
+          // backgroundColor 必須與 Scaffold 相同，凹槽處才會完美融合
           backgroundColor: const Color(0xFFF9FAFC),
-          // 導航列主體的深色[cite: 5]
+          // 導航列主體的深色
           color: const Color(0xFF1B2B48),
-          // 懸浮圓圈的亮藍色[cite: 5]
+          // 懸浮圓圈的亮藍色
           buttonBackgroundColor: const Color(0xFF81D4FA),
-          // 套用絲滑動畫曲線與時間[cite: 5]
+          // 套用絲滑動畫曲線與時間
           animationCurve: Curves.fastOutSlowIn,
           animationDuration: const Duration(milliseconds: 350),
           onTap: (index) {
             setState(() {
-              _currentIndex = index; // 點選切換畫面[cite: 9]
+              _currentIndex = index; // 點選切換畫面
             });
           },
           items: [
@@ -100,7 +158,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
           child: IndexedStack(
             index: _currentIndex,
             children: [
-              _buildHomeDashboard(), //
+              _buildHomeDashboard(),
               const TeacherNotificationPage(),
               Container(),
               TeacherContactInteractionPage(
@@ -109,8 +167,8 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                     _unreadChatTotal = total;
                   });
                 },
-              ), //
-              Container()
+              ),
+              Container(),
             ],
           ),
         ),
@@ -141,7 +199,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
         iconOrAsset,
         width: 22.sp,
         height: 22.sp,
-        color: iconColor, // 👈 讓圖片也能配合選中狀態變色 (圖片需為帶有透明背景的單色圖)
+        color: iconColor, // 讓圖片也能配合選中狀態變色 (圖片需為帶有透明背景的單色圖)
         fit: BoxFit.contain,
       );
     } else {
@@ -181,11 +239,10 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
   }
 
   // ==========================================
-  // 下方保留您原本的 Dashboard 內部 UI 程式碼不變
+  // Dashboard 內部 UI
   // ==========================================
 
   Widget _buildHomeDashboard() {
-    // ... [保留原本內容][cite: 9]
     return LayoutBuilder(
       builder: (context, constraints) {
         return SingleChildScrollView(
@@ -201,31 +258,34 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   SizedBox(height: 16.h),
-                  Row(children: [
-                    Text(
-                      '${widget.userName}，早安',
-                      style: TextStyle(
-                        fontSize: 22.sp,
-                        fontWeight: FontWeight.w900,
-                        color: const Color(0xFF1E1E1E),
+                  Row(
+                    children: [
+                      Text(
+                        '$_userName，早安',
+                        style: TextStyle(
+                          fontSize: 22.sp,
+                          fontWeight: FontWeight.w900,
+                          color: const Color(0xFF1E1E1E),
+                        ),
                       ),
-                    ),
-                    Expanded(child: Container()),
-                    GestureDetector(
-                        onTap: (){
-                          // 使用 Navigator.push 跳轉至 TeacherSettingsPage
-                          Navigator.push(
+                      Expanded(child: Container()),
+                      GestureDetector(
+                        onTap: () async{
+                          // 使用 Navigator.push 跳轉至 TeacherSettingsPage，返回後再同步一次
+                          await Navigator.push(
                             context,
                             MaterialPageRoute(
                               builder: (context) => const TeacherSettingsPage(),
                             ),
                           );
+                          await _syncUserNameFromPrefs();
                         },
-                        child: Icon(Icons.settings,size: 26.w,))
-                  ],),
-                  
+                        child: Icon(Icons.settings, size: 26.w),
+                      ),
+                    ],
+                  ),
                   SizedBox(height: 14.h),
-                  // 頂部統計指標[cite: 9]
+                  // 頂部統計指標
                   Row(
                     children: [
                       _buildStatBox(count: '4', label: '今日課堂', bgColor: const Color(0xFFEBEBFF), accentColor: const Color(0xFF5352ED)),
@@ -236,7 +296,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                     ],
                   ),
                   SizedBox(height: 24.h),
-                  // 今日課表與星期切換[cite: 9]
+                  // 今日課表與星期切換
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
@@ -253,7 +313,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                     ],
                   ),
                   SizedBox(height: 12.h),
-                  // 課堂列表[cite: 9]
+                  // 課堂列表
                   _buildTeacherCourseCard(
                     time: '16:00',
                     title: '數學',
@@ -307,59 +367,19 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                     trailingWidget: _buildActionTag('點名', const Color(0xFFFFECEE), const Color(0xFFFF5A60)),
                   ),
                   SizedBox(height: 24.h),
-                  // 打卡浮動按鈕區塊[cite: 9]
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(12.r),
-                            boxShadow: [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 10, offset: const Offset(0, 4))],
-                          ),
-                          child: Column(
-                            children: [
-                              Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 8.h),
-                                child: Text('上下班打卡', style: TextStyle(fontSize: 12.sp, color: const Color(0xFF616161), fontWeight: FontWeight.w500)),
-                              ),
-                              Container(
-                                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFF1B2B48),
-                                  borderRadius: BorderRadius.vertical(bottom: Radius.circular(12.r)),
-                                ),
-                                child: Text('查詢出勤紀錄', style: TextStyle(fontSize: 12.sp, color: Colors.white, fontWeight: FontWeight.bold)),
-                              ),
-                            ],
-                          ),
-                        ),
-                        SizedBox(width: 8.w),
-                        Container(
-                          width: 48.w,
-                          height: 48.w,
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF6C63FF),
-                            borderRadius: BorderRadius.circular(14.r),
-                          ),
-                          child: Icon(Icons.add, color: Colors.white, size: 28.sp),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: 16.h),
-                  // 快速功能[cite: 9]
+                  // 快速功能
                   Text('快速功能', style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: const Color(0xFF1E1E1E))),
                   SizedBox(height: 12.h),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    mainAxisAlignment: MainAxisAlignment.start,
                     children: [
-                      _buildQuickAction('聯絡簿', Icons.menu_book, const Color(0xFFF0EFFF), const Color(0xFF6C63FF)),
-                      _buildQuickAction('課程點名', Icons.person_search, const Color(0xFFE8F6FF), const Color(0xFF1890FF)),
-                      _buildQuickAction('接送通知', Icons.directions_car_filled, const Color(0xFFFFEEEE), const Color(0xFFFF4D4F)),
-                      _buildQuickAction('照片輸入', Icons.photo_library, const Color(0xFFFFF7E6), const Color(0xFFFA8C16)),
+                      if (_roleCode == 'T') ...[
+                        _buildQuickAction('課程點名', 'assets/webp/12.webp', const Color(0xFFE8F6FF), const Color(0xFF1890FF)),
+                        SizedBox(width: 10.w),
+                      ],
+                      _buildQuickAction('接送通知', 'assets/webp/13.webp', const Color(0xFFFFEEEE), const Color(0xFFFF4D4F)),
+                      SizedBox(width: 10.w),
+                      _buildQuickAction('上下班打卡', 'assets/webp/14.webp', const Color(0xFFFFF7E6), const Color(0xFFFA8C16)),
                     ],
                   ),
                   SizedBox(height: 24.h),
@@ -373,8 +393,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
   }
 
   Widget _buildStatBox({required String count, required String label, required Color bgColor, required Color accentColor}) {
-    return Expanded( //[cite: 9]
-      // ...保留原內容
+    return Expanded(
       child: Container(
         padding: EdgeInsets.symmetric(vertical: 10.h),
         decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(14.r)),
@@ -391,8 +410,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
   }
 
   Widget _buildDayCircle(String day, {bool isSelected = false}) {
-    return Container( //[cite: 9]
-      // ...保留原內容
+    return Container(
       margin: EdgeInsets.only(left: 4.w),
       width: 26.w,
       height: 26.w,
@@ -422,8 +440,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
     required Widget trailingWidget,
     bool isHighlight = false,
   }) {
-    return Container( //[cite: 9]
-      // ...保留原內容
+    return Container(
       padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -457,8 +474,7 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
   }
 
   Widget _buildActionTag(String label, Color bgColor, Color textColor) {
-    return Container( //[cite: 9]
-      // ...保留原內容
+    return Container(
       padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
       decoration: BoxDecoration(
         color: bgColor,
@@ -474,19 +490,50 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
     );
   }
 
-  Widget _buildQuickAction(String title, IconData icon, Color bgColor, Color iconColor) {
-    return Column( //[cite: 9]
-      // ...保留原內容
+  Widget _buildQuickAction(
+      String title,
+      dynamic iconOrAsset,
+      Color bgColor,
+      Color? iconColor, // 若 webp 本身是彩色圖、不需要染色，傳 null 即可
+      ) {
+    Widget iconWidget;
+    if (iconOrAsset is IconData) {
+      iconWidget = Icon(iconOrAsset, color: iconColor, size: 24.sp);
+    } else if (iconOrAsset is String) {
+      iconWidget = Image.asset(
+        iconOrAsset,
+        width: 24.sp,
+        height: 24.sp,
+        color: iconColor, // 單色透明圖會套用此顏色；傳 null 則顯示原圖顏色
+        fit: BoxFit.contain,
+      );
+    } else {
+      iconWidget = Icon(Icons.error, color: iconColor, size: 24.sp);
+    }
+
+    return Column(
       children: [
         Container(
           width: 70.w,
           height: 60.h,
-          decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(14.r)),
-          child: Icon(icon, color: iconColor, size: 24.sp),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(14.r),
+          ),
+          child: iconWidget,
         ),
         SizedBox(height: 6.h),
-        Text(title, style: TextStyle(fontSize: 11.sp, color: const Color(0xFF424242), fontWeight: FontWeight.w500)),
+        Text(
+          title,
+          style: TextStyle(
+            fontSize: 11.sp,
+            color: const Color(0xFF424242),
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ],
     );
   }
+
 }

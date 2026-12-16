@@ -15,6 +15,7 @@ class AppSignaturePage extends StatefulWidget {
 }
 
 class _AppSignaturePageState extends State<AppSignaturePage> {
+  final GlobalKey _canvasKey = GlobalKey();
   final List<List<Offset>> _strokes = [];
   List<Offset> _currentStroke = [];
 
@@ -53,33 +54,82 @@ class _AppSignaturePageState extends State<AppSignaturePage> {
       return;
     }
 
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder);
-    const canvasSize = Size(600, 300);
-
-    // 繪製白色底
-    final bgPaint = Paint()..color = Colors.white;
-    canvas.drawRect(Rect.fromLTWH(0, 0, canvasSize.width, canvasSize.height), bgPaint);
-
-    final paint = Paint()
-      ..color = Colors.black
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 4.0
-      ..isAntiAlias = true;
-
     final allStrokes = [..._strokes];
     if (_currentStroke.isNotEmpty) {
       allStrokes.add(_currentStroke);
     }
 
+    // 1. 取得實際繪圖區域的邏輯尺寸
+    final renderBox = _canvasKey.currentContext?.findRenderObject() as RenderBox?;
+    final Size actualSize = renderBox?.size ?? const Size(600, 300);
+
+    // 2. 確保所有筆劃（即使手指滑出畫布邊界）都涵蓋在擷取範圍內
+    double minX = 0;
+    double minY = 0;
+    double maxX = actualSize.width;
+    double maxY = actualSize.height;
+
     for (final stroke in allStrokes) {
-      for (int i = 0; i < stroke.length - 1; i++) {
-        canvas.drawLine(stroke[i], stroke[i + 1], paint);
+      for (final point in stroke) {
+        if (point.dx < minX) minX = point.dx;
+        if (point.dy < minY) minY = point.dy;
+        if (point.dx > maxX) maxX = point.dx;
+        if (point.dy > maxY) maxY = point.dy;
+      }
+    }
+
+    // 預留少量邊距，避免貼齊設定頁圓角框邊緣
+    const double padding = 12.0;
+    final captureRect = Rect.fromLTRB(
+      minX - padding,
+      minY - padding,
+      maxX + padding,
+      maxY + padding,
+    );
+
+    // 3. 等比例換算輸出解析度（維持原畫布長寬比，避免裁切與變形）
+    const double targetWidth = 900.0;
+    final double scale = targetWidth / captureRect.width;
+    final int exportWidth = targetWidth.round();
+    final int exportHeight = (captureRect.height * scale).round().clamp(1, 2000);
+
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+
+    // 4. 先填滿白色背景（使用實際輸出像素座標）
+    final bgPaint = Paint()..color = Colors.white;
+    canvas.drawRect(
+      Rect.fromLTWH(0, 0, exportWidth.toDouble(), exportHeight.toDouble()),
+      bgPaint,
+    );
+
+    // 5. 將實際畫布座標等比例映射至輸出畫布
+    canvas.scale(scale, scale);
+    canvas.translate(-captureRect.left, -captureRect.top);
+
+    final paint = Paint()
+      ..color = Colors.black
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 3.5
+      ..isAntiAlias = true;
+
+    final dotPaint = Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    for (final stroke in allStrokes) {
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, paint.strokeWidth / 2, dotPaint);
+      } else {
+        for (int i = 0; i < stroke.length - 1; i++) {
+          canvas.drawLine(stroke[i], stroke[i + 1], paint);
+        }
       }
     }
 
     final picture = recorder.endRecording();
-    final image = await picture.toImage(canvasSize.width.toInt(), canvasSize.height.toInt());
+    final image = await picture.toImage(exportWidth, exportHeight);
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     final bytes = byteData?.buffer.asUint8List();
 
@@ -158,6 +208,7 @@ class _AppSignaturePageState extends State<AppSignaturePage> {
                 child: Stack(
                   children: [
                     GestureDetector(
+                      key: _canvasKey,
                       behavior: HitTestBehavior.opaque,
                       onPanStart: (details) {
                         setState(() {
@@ -233,14 +284,27 @@ class _SignaturePainter extends CustomPainter {
       ..strokeWidth = 3.5
       ..isAntiAlias = true;
 
-    for (final stroke in strokes) {
-      for (int i = 0; i < stroke.length - 1; i++) {
-        canvas.drawLine(stroke[i], stroke[i + 1], paint);
+    final dotPaint = Paint()
+      ..color = Colors.black
+      ..style = PaintingStyle.fill
+      ..isAntiAlias = true;
+
+    void drawStroke(List<Offset> stroke) {
+      if (stroke.length == 1) {
+        canvas.drawCircle(stroke.first, paint.strokeWidth / 2, dotPaint);
+      } else {
+        for (int i = 0; i < stroke.length - 1; i++) {
+          canvas.drawLine(stroke[i], stroke[i + 1], paint);
+        }
       }
     }
 
-    for (int i = 0; i < currentStroke.length - 1; i++) {
-      canvas.drawLine(currentStroke[i], currentStroke[i + 1], paint);
+    for (final stroke in strokes) {
+      drawStroke(stroke);
+    }
+
+    if (currentStroke.isNotEmpty) {
+      drawStroke(currentStroke);
     }
   }
 

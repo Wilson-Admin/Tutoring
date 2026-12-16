@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:tutoring/API/auth_service.dart';
 
 import '../共用函式/notice_detail_page.dart';
+import '../資料結構/AdminNoticeListResponse.dart';
 import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
 import '../資料結構/NoticeResponse.dart';
@@ -35,6 +36,12 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
   bool _isLoadingNotices = true;
   List<NoticeItem> _notices = [];
 
+  /// 是否為管理端角色 (A / M / S)
+  bool _isAdminNoticeRole(String role) => role == 'A' || role == 'M' || role == 'S';
+  // 管理端公告列表狀態 (GET /api/tutoring/notices)
+  List<AdminNoticeItem> _adminNotices = [];
+
+
   // 問卷列表與統計狀態
   bool _isLoadingSurveys = false;
   String? _surveyError;
@@ -54,6 +61,97 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
     _fetchNotices();
   }
 
+
+  /// 跳轉至新增/編輯同頁面（編輯模式），成功後刷新列表
+  Future<void> _onEditAdminNotice(AdminNoticeItem notice) async {
+    final result = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => PublishNoticePage(editNotice: notice),
+      ),
+    );
+    if (result == true) {
+      await _fetchNotices();
+    }
+  }
+
+  /// 彈出刪除確認對話框，按下「刪除」才呼叫刪除 API
+  Future<void> _confirmDeleteNotice(AdminNoticeItem notice) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16.r)),
+          title: const Text('確認刪除公告', style: TextStyle(fontWeight: FontWeight.bold)),
+          content: Text(
+            notice.status == 'S'
+                ? '確定要刪除「${notice.title}」嗎？刪除後將無法復原。'
+                : '確定要刪除「${notice.title}」嗎？\n（提醒：已發布公告原則上建議使用編輯改為停用，僅草稿可實體刪除）',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('取消', style: TextStyle(color: Color(0xFF64748B))),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text(
+                '刪除',
+                style: TextStyle(color: Color(0xFFFF4D4F), fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return;
+    await _deleteAdminNotice(notice.noticeNo);
+  }
+
+  /// 呼叫刪除公告 API，成功後刷新列表
+  Future<void> _deleteAdminNotice(String noticeNo) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userNo = prefs.getString('user_no') ?? '';
+      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = (prefs.getString('role_code') ?? '').toUpperCase();
+
+      final res = await AuthService.deleteNotice(
+        noticeNo: noticeNo,
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (!mounted) return;
+
+      final bool isSuccess = res.success;
+      final String msg = res.msg;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            msg.isNotEmpty ? msg : (isSuccess ? '公告刪除成功' : '公告刪除失敗'),
+          ),
+        ),
+      );
+
+      if (isSuccess) {
+        await _fetchNotices();
+      }
+    } catch (e) {
+      debugPrint('[Notice] 刪除公告失敗: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('刪除公告發生異常，請稍後再試')),
+        );
+      }
+    }
+  }
+
+
+
   Future<void> _loadRoleCode() async {
     final prefs = await SharedPreferences.getInstance();
     final role = (prefs.getString('role_code') ?? '').toUpperCase();
@@ -63,8 +161,9 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
   }
 
   /// 載入公告列表（比照家長頁面）
+  /// 載入公告列表（A/M/S 呼叫管理端公告列表，其餘呼叫有效公告列表）
   Future<void> _fetchNotices() async {
-    if (_notices.isEmpty) {
+    if (_notices.isEmpty && _adminNotices.isEmpty) {
       setState(() => _isLoadingNotices = true);
     }
 
@@ -72,21 +171,40 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
       final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
-      final roleCode = prefs.getString('role_code') ?? 'M';
+      final roleCode = (prefs.getString('role_code') ?? '').toUpperCase();
 
-      final noticeRes = await AuthService.getActiveNotices(
-        userNo: userNo,
-        xApiKey: xApiKey,
-        roleCode: roleCode,
-      );
+      if (_isAdminNoticeRole(roleCode)) {
+        final res = await AuthService.getNotices(
+          userNo: userNo,
+          xApiKey: xApiKey,
+          roleCode: roleCode,
+        );
 
-      if (mounted) {
-        setState(() {
-          _isLoadingNotices = false;
-          if (noticeRes.success && noticeRes.data != null) {
-            _notices = noticeRes.data!.items;
-          }
-        });
+        if (mounted) {
+          setState(() {
+            _roleCode = roleCode;
+            _isLoadingNotices = false;
+            if (res.success && res.data != null) {
+              _adminNotices = res.data!.items;
+            }
+          });
+        }
+      } else {
+        final noticeRes = await AuthService.getActiveNotices(
+          userNo: userNo,
+          xApiKey: xApiKey,
+          roleCode: roleCode,
+        );
+
+        if (mounted) {
+          setState(() {
+            _roleCode = roleCode;
+            _isLoadingNotices = false;
+            if (noticeRes.success && noticeRes.data != null) {
+              _notices = noticeRes.data!.items;
+            }
+          });
+        }
       }
     } catch (e) {
       debugPrint('[Notice] 讀取公告資料失敗: $e');
@@ -95,6 +213,7 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
       }
     }
   }
+
 
   /// 處理圖片的完整網址轉換邏輯
   String _getFullUrl(String path) {
@@ -540,6 +659,7 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
   }
 
   /// 公告分頁
+  /// 公告分頁
   Widget _buildNoticeTab() {
     if (_isLoadingNotices) {
       return Padding(
@@ -548,12 +668,50 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
       );
     }
 
-    // 依選擇的頁籤代碼過濾公告
+    // 管理端角色 (A / M / S) 顯示 GET /api/tutoring/notices 列表
+    if (_isAdminNoticeRole(_roleCode)) {
+      final List<AdminNoticeItem> filteredAdminNotices = _selectedNoticeType == 'ALL'
+          ? List<AdminNoticeItem>.from(_adminNotices)
+          : _adminNotices.where((e) => e.noticeType == _selectedNoticeType).toList();
+
+      filteredAdminNotices.sort((a, b) {
+        final aPin = a.pinTop == 'Y' ? 0 : 1;
+        final bPin = b.pinTop == 'Y' ? 0 : 1;
+        return aPin.compareTo(bPin);
+      });
+
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildNoticeFilterBar(),
+          SizedBox(height: 16.h),
+          if (filteredAdminNotices.isEmpty)
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 50.h),
+              child: Center(
+                child: Text(
+                  '目前沒有相關公告',
+                  style: TextStyle(fontSize: 14.sp, color: const Color(0xFF9E9E9E)),
+                ),
+              ),
+            )
+          else
+            ...filteredAdminNotices.map((notice) {
+              return Padding(
+                padding: EdgeInsets.only(bottom: 14.h),
+                child: _buildAdminNoticeItemCard(notice),
+              );
+            }),
+          SizedBox(height: 20.h),
+        ],
+      );
+    }
+
+    // 非管理端角色維持原本有效公告列表
     final List<NoticeItem> filteredNotices = _selectedNoticeType == 'ALL'
         ? List<NoticeItem>.from(_notices)
         : _notices.where((e) => e.noticeType == _selectedNoticeType).toList();
 
-    // 置頂公告 (pinTop == 'Y') 排在最上方
     filteredNotices.sort((a, b) {
       final aPin = a.pinTop == 'Y' ? 0 : 1;
       final bPin = b.pinTop == 'Y' ? 0 : 1;
@@ -586,6 +744,270 @@ class _TeacherNotificationPageState extends State<TeacherNotificationPage> {
       ],
     );
   }
+
+  /// 根據 noticeType 取得標籤文字（供管理端公告使用）
+  String _getNoticeTypeTextByCode(String noticeType) {
+    switch (noticeType) {
+      case 'S':
+        return '校園公告';
+      case 'A':
+        return '活動公告';
+      case 'M':
+        return '系統維護';
+      default:
+        return '公告';
+    }
+  }
+
+  /// 根據狀態碼取得狀態標籤文字與顏色 (Y: 啟用, N: 停用, S: 草稿)
+  (String label, Color bgColor, Color textColor) _getNoticeStatusMeta(String status) {
+    switch (status) {
+      case 'Y':
+        return ('啟用', const Color(0xFFDCF7EC), const Color(0xFF00B074));
+      case 'N':
+        return ('停用', const Color(0xFFFFEAEA), const Color(0xFFFF4D4F));
+      case 'S':
+        return ('草稿', const Color(0xFFFEF3D9), const Color(0xFFD99A2B));
+      default:
+        return (status, const Color(0xFFEEF2F6), const Color(0xFF64748B));
+    }
+  }
+
+  /// 根據 targetType 取得發送對象文字
+  String _getTargetTypeText(String targetType) {
+    switch (targetType) {
+      case 'A':
+        return '全校家長';
+      case 'C':
+        return '特定班級';
+      case 'I':
+        return '指定課程';
+      case 'S':
+        return '指定學生';
+      default:
+        return targetType;
+    }
+  }
+
+  /// 管理端公告卡片
+  /// 管理端公告卡片（置頂旁含編輯/刪除 + 右下角查看詳情）
+  /// 管理端公告卡片（置頂旁含編輯/刪除 + 日期在第二行 + 右下角查看詳情）
+  Widget _buildAdminNoticeItemCard(AdminNoticeItem notice) {
+    final (tagBgColor, tagTextColor) = _getNoticeTagColors(notice.noticeType);
+    final (statusLabel, statusBgColor, statusTextColor) = _getNoticeStatusMeta(notice.status);
+    final bool isPinned = notice.pinTop == 'Y';
+    final String detailText = notice.detail.trim();
+
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18.r),
+        child: Stack(
+          children: [
+            // 左側紫色飾條
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 4.w,
+              child: Container(color: const Color(0xFF6C63FF)),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(18.w, 16.h, 16.w, 14.h),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // 第一行：分類標籤、狀態標籤 + 右側（置頂 / 編輯 / 刪除）
+                  Row(
+                    children: [
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
+                        decoration: BoxDecoration(
+                          color: tagBgColor,
+                          borderRadius: BorderRadius.circular(8.r),
+                        ),
+                        child: Text(
+                          _getNoticeTypeTextByCode(notice.noticeType),
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            color: tagTextColor,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      SizedBox(width: 6.w),
+                      Container(
+                        padding: EdgeInsets.symmetric(horizontal: 8.w, vertical: 4.h),
+                        decoration: BoxDecoration(
+                          color: statusBgColor,
+                          borderRadius: BorderRadius.circular(8.r),
+                        ),
+                        child: Text(
+                          statusLabel,
+                          style: TextStyle(
+                            fontSize: 11.sp,
+                            color: statusTextColor,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (isPinned) ...[
+                        Text(
+                          '置頂',
+                          style: TextStyle(
+                            fontSize: 12.sp,
+                            color: const Color(0xFFE86A58),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        SizedBox(width: 10.w),
+                      ],
+                      // 編輯按鈕
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _onEditAdminNotice(notice),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.edit_outlined, size: 15.sp, color: const Color(0xFF475569)),
+                            SizedBox(width: 2.w),
+                            Text(
+                              '編輯',
+                              style: TextStyle(
+                                fontSize: 12.sp,
+                                color: const Color(0xFF475569),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: 10.w),
+                      // 刪除按鈕
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => _confirmDeleteNotice(notice),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.delete_outline, size: 15.sp, color: const Color(0xFF475569)),
+                            SizedBox(width: 2.w),
+                            Text(
+                              '刪除',
+                              style: TextStyle(
+                                fontSize: 12.sp,
+                                color: const Color(0xFF475569),
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  SizedBox(height: 6.h),
+
+                  // 第二行：日期
+                  Text(
+                    _formatDateString(notice.startDate),
+                    style: TextStyle(
+                      fontSize: 12.sp,
+                      color: const Color(0xFF94A3B8),
+                    ),
+                  ),
+                  SizedBox(height: 8.h),
+
+                  // 第三行：標題
+                  Text(
+                    notice.title,
+                    style: TextStyle(
+                      fontSize: 16.sp,
+                      fontWeight: FontWeight.bold,
+                      color: const Color(0xFF1E293B),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+
+                  // 第四行：內文摘要
+                  if (detailText.isNotEmpty) ...[
+                    SizedBox(height: 6.h),
+                    Text(
+                      detailText,
+                      style: TextStyle(
+                        fontSize: 13.sp,
+                        color: const Color(0xFF64748B),
+                        height: 1.4,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+
+                  SizedBox(height: 12.h),
+
+                  // 底部：統計資訊 + 右下角「查看詳情」
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(
+                        child: Wrap(
+                          spacing: 10.w,
+                          runSpacing: 4.h,
+                          children: [
+                            Text(
+                              '對象：${_getTargetTypeText(notice.targetType)}',
+                              style: TextStyle(fontSize: 11.sp, color: const Color(0xFF64748B)),
+                            ),
+                            if (notice.fileCount > 0)
+                              Text(
+                                '附件：${notice.fileCount}',
+                                style: TextStyle(fontSize: 11.sp, color: const Color(0xFF64748B)),
+                              ),
+                            Text(
+                              '收件 ${notice.sendCount}（成功 ${notice.successCount} / 失敗 ${notice.failCount}）',
+                              style: TextStyle(fontSize: 11.sp, color: const Color(0xFF64748B)),
+                            ),
+                          ],
+                        ),
+                      ),
+                      SizedBox(width: 8.w),
+                      GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => NoticeDetailPage(adminNotice: notice),
+                            ),
+                          );
+                        },
+                        child: _buildDetailLink(),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+
+
 
   /// 公告卡片（左側紫色飾條 + 分類色標 + 置頂 + 內文摘要 + 最多2張縮圖 + 查看詳情）
   Widget _buildNoticeItemCard(NoticeItem notice) {

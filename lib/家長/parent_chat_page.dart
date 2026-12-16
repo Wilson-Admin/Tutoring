@@ -33,6 +33,7 @@ class _ParentChatPageState extends State<ParentChatPage> {
   void initState() {
     super.initState();
     _fetchParentChats();
+    AuthService.userNameNotifier.addListener(_onUserNameChanged);
 
     // 👈 新增：每 10 秒自動在背景刷新一次聊天列表
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
@@ -40,8 +41,15 @@ class _ParentChatPageState extends State<ParentChatPage> {
     });
   }
 
+  void _onUserNameChanged() {
+    if (mounted) {
+      _fetchParentChats(isAutoRefresh: true);
+    }
+  }
+
   @override
   void dispose() {
+    AuthService.userNameNotifier.removeListener(_onUserNameChanged);
     // 👈 新增：離開頁面時務必取消計時器
     _refreshTimer?.cancel();
     super.dispose();

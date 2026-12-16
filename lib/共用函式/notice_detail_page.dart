@@ -1,32 +1,105 @@
-import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../API/auth_service.dart';
+import '../資料結構/AdminNoticeDetailResponse.dart';
+import '../資料結構/AdminNoticeListResponse.dart';
 import '../資料結構/NoticeResponse.dart';
-import 'image_download_util.dart'; // 👈 引入共用下載方法
+import 'image_download_util.dart';
 
-class NoticeDetailPage extends StatelessWidget {
-  final NoticeItem notice;
+class _DisplayNoticeFile {
+  final String fileType;
+  final String fileName;
+  final String fileLink;
 
+  const _DisplayNoticeFile({
+    required this.fileType,
+    required this.fileName,
+    required this.fileLink,
+  });
+}
+
+class NoticeDetailPage extends StatefulWidget {
+  final NoticeItem? notice;
+  final AdminNoticeItem? adminNotice;
+
+  const NoticeDetailPage({
+    super.key,
+    this.notice,
+    this.adminNotice,
+  }) : assert(notice != null || adminNotice != null);
+
+  @override
+  State<NoticeDetailPage> createState() => _NoticeDetailPageState();
+}
+
+class _NoticeDetailPageState extends State<NoticeDetailPage> {
   final String baseUrl = AuthService.baseUrl;
 
-  const NoticeDetailPage({super.key, required this.notice});
+  bool _isLoadingFiles = false;
+  List<AdminNoticeFile> _adminFiles = [];
+
+  @override
+  void initState() {
+    super.initState();
+    // 管理端列表不含 files，進入詳情頁時補呼單筆公告 API 取得圖片與附件
+    if (widget.notice == null && widget.adminNotice != null) {
+      _fetchAdminNoticeFiles();
+    }
+  }
+
+  Future<void> _fetchAdminNoticeFiles() async {
+    final admin = widget.adminNotice;
+    if (admin == null) return;
+
+    setState(() => _isLoadingFiles = true);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final userNo = prefs.getString('user_no') ?? '';
+      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = (prefs.getString('role_code') ?? 'M').toUpperCase();
+
+      final res = await AuthService.getNoticeDetail(
+        noticeNo: admin.noticeNo,
+        userNo: userNo,
+        xApiKey: xApiKey,
+        roleCode: roleCode,
+      );
+
+      if (!mounted) return;
+
+      if (res.success && res.data != null) {
+        setState(() {
+          _adminFiles = res.data!.files;
+        });
+      }
+    } catch (e) {
+      debugPrint('[NoticeDetail] 讀取單筆公告附件失敗: $e');
+    } finally {
+      if (mounted) {
+        setState(() => _isLoadingFiles = false);
+      }
+    }
+  }
 
   /// 處理圖片與檔案的完整網址轉換邏輯，並進行 URL 編碼
   String _getFullUrl(String path) {
-    if (path.isEmpty) return '';
-    String fullUrl = path;
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return '';
+    String fullUrl = trimmed;
 
-    if (path.startsWith('~/')) {
-      fullUrl = '$baseUrl/${path.substring(2)}';
-    } else if (path.startsWith('/')) {
-      fullUrl = '$baseUrl$path';
-    } else if (!path.startsWith('http://') && !path.startsWith('https://')) {
-      fullUrl = '$baseUrl/$path';
+    if (trimmed.startsWith('~/')) {
+      fullUrl = '$baseUrl/${trimmed.substring(2)}';
+    } else if (trimmed.startsWith('/')) {
+      fullUrl = '$baseUrl$trimmed';
+    } else if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+      fullUrl = '$baseUrl/$trimmed';
     }
 
-    // 將中文檔名或空白轉換為合法網址 (例如: 螢幕擷取畫面 2026-10-30 113306.png)
     return Uri.encodeFull(fullUrl);
   }
 
@@ -42,7 +115,6 @@ class NoticeDetailPage extends StatelessWidget {
           mode: isExternal ? LaunchMode.externalApplication : LaunchMode.inAppWebView,
         );
       } else {
-        // 避開 Android 權限判定失準問題，強制嘗試啟動
         await launchUrl(
           url,
           mode: isExternal ? LaunchMode.externalApplication : LaunchMode.inAppWebView,
@@ -69,9 +141,9 @@ class NoticeDetailPage extends StatelessWidget {
         lowerUrl.endsWith('.webp')) {
       _showImageDialog(context, fullUrlString);
     } else if (lowerUrl.endsWith('.pdf')) {
-      _launchURL(context, fullUrlString, isExternal: true); // PDF 外部下載
+      _launchURL(context, fullUrlString, isExternal: true);
     } else {
-      _launchURL(context, fullUrlString, isExternal: false); // 一般網頁內部打開
+      _launchURL(context, fullUrlString, isExternal: false);
     }
   }
 
@@ -94,7 +166,6 @@ class NoticeDetailPage extends StatelessWidget {
             color: const Color(0xFF3872F6),
             decoration: TextDecoration.underline,
           ),
-          // 內文網址呼叫自動判斷邏輯
           recognizer: TapGestureRecognizer()..onTap = () => _handleTextUrlClick(context, url),
         ),
       );
@@ -135,7 +206,6 @@ class NoticeDetailPage extends StatelessWidget {
                 right: 20.w,
                 child: FloatingActionButton(
                   backgroundColor: const Color(0xFF6366F1),
-                  // 👈 改為使用共用下載方法 image_download_util
                   onPressed: () {
                     ImageDownloadUtil.saveImageToGallery(context, imageUrl);
                   },
@@ -160,9 +230,28 @@ class NoticeDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 嚴格依照 API 的 fileType 來過濾與分類附件
-    final imageFiles = notice.files.where((f) => f.fileType == 'P').toList();
-    final documentFiles = notice.files.where((f) => f.fileType == 'D' || f.fileType == 'L').toList();
+    final String title = widget.notice?.title ?? widget.adminNotice?.title ?? '';
+    final String startDate = widget.notice?.startDate ?? widget.adminNotice?.startDate ?? '';
+    final String detail = widget.notice?.detail ?? widget.adminNotice?.detail ?? '';
+
+    final List<_DisplayNoticeFile> files = widget.notice != null
+        ? widget.notice!.files
+        .map((f) => _DisplayNoticeFile(
+      fileType: f.fileType,
+      fileName: f.fileName,
+      fileLink: f.fileLink,
+    ))
+        .toList()
+        : _adminFiles
+        .map((f) => _DisplayNoticeFile(
+      fileType: f.fileType,
+      fileName: f.fileName,
+      fileLink: f.fileLink,
+    ))
+        .toList();
+
+    final imageFiles = files.where((f) => f.fileType == 'P' && f.fileLink.trim().isNotEmpty).toList();
+    final documentFiles = files.where((f) => (f.fileType == 'D' || f.fileType == 'L') && f.fileLink.trim().isNotEmpty).toList();
 
     final TextStyle contentStyle = TextStyle(
       fontSize: 16.sp,
@@ -195,7 +284,7 @@ class NoticeDetailPage extends StatelessWidget {
                   SizedBox(width: 8.w),
                   Expanded(
                     child: Text(
-                      notice.title,
+                      title,
                       style: TextStyle(
                         fontSize: 24.sp,
                         fontWeight: FontWeight.w900,
@@ -208,7 +297,7 @@ class NoticeDetailPage extends StatelessWidget {
               ),
               SizedBox(height: 16.h),
               Text(
-                _formatDateString(notice.startDate),
+                _formatDateString(startDate),
                 style: TextStyle(fontSize: 16.sp, color: const Color(0xFF666666)),
               ),
               SizedBox(height: 24.h),
@@ -216,10 +305,17 @@ class NoticeDetailPage extends StatelessWidget {
               // 內文 (文字內的網址採用正則解析)
               RichText(
                 text: TextSpan(
-                  children: _buildTextSpans(context, notice.detail, contentStyle),
+                  children: _buildTextSpans(context, detail, contentStyle),
                 ),
               ),
               SizedBox(height: 30.h),
+
+              // 載入管理端附件中
+              if (_isLoadingFiles)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20.h),
+                  child: const Center(child: CircularProgressIndicator()),
+                ),
 
               // P (圖片) 區塊
               if (imageFiles.isNotEmpty) ...[
@@ -264,17 +360,14 @@ class NoticeDetailPage extends StatelessWidget {
                 ),
                 SizedBox(height: 12.h),
                 ...documentFiles.map((doc) {
-                  final isLink = doc.fileType == 'L'; // 若為 'L' 則是外部連結，'D' 則是 PDF
+                  final isLink = doc.fileType == 'L';
                   return Padding(
                     padding: EdgeInsets.only(bottom: 12.h),
                     child: InkWell(
                       onTap: () {
-                        // 👈 完全依靠 fileType 判斷行為
                         if (doc.fileType == 'D') {
-                          // PDF 交給外部瀏覽器觸發下載/預覽
                           _launchURL(context, doc.fileLink, isExternal: true);
                         } else if (doc.fileType == 'L') {
-                          // 外部連結直接在 App 內部打開
                           _launchURL(context, doc.fileLink, isExternal: false);
                         }
                       },
@@ -305,9 +398,9 @@ class NoticeDetailPage extends StatelessWidget {
                               ),
                             ),
                             Icon(
-                                isLink ? Icons.chevron_right : Icons.download,
-                                color: const Color(0xFF9E9E9E),
-                                size: 24.sp
+                              isLink ? Icons.chevron_right : Icons.download,
+                              color: const Color(0xFF9E9E9E),
+                              size: 24.sp,
                             ),
                           ],
                         ),

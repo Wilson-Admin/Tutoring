@@ -38,14 +38,23 @@ class _TeacherContactInteractionPageState
     super.initState();
     _fetchChatList();
 
+    AuthService.userNameNotifier.addListener(_onUserNameChanged);
+
     // 背景定時輪詢：每 10 秒自動在背景刷新一次聊天列表，確保收到新訊息
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       _fetchChatList(isAutoRefresh: true);
     });
   }
 
+  void _onUserNameChanged() {
+    if (mounted) {
+      _fetchChatList(isAutoRefresh: true);
+    }
+  }
+
   @override
   void dispose() {
+    AuthService.userNameNotifier.removeListener(_onUserNameChanged);
     _refreshTimer?.cancel();
     super.dispose();
   }

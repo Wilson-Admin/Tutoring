@@ -52,13 +52,17 @@ class LoginData {
     );
   }
 
-  /// 判斷是否包含家長身分 (M)
-  bool get hasParentRole => schools.any((s) => s.roleCode == 'M');
+  /// 判斷是否包含家長身分 (P)
+  bool get hasParentRole =>
+      schools.any((s) => s.roleCode.toUpperCase() == 'P');
 
-  /// 判斷是否包含教師/職員身分 (T, P, A, S 等非 M)
-  bool get hasTeacherRole => schools.any((s) => s.roleCode != 'M');
+  /// 判斷是否包含教職/管理身分 (A: 管理員, M: 主管, T: 老師, S: 櫃台/行政)
+  bool get hasTeacherRole {
+    const staffRoles = {'A', 'M', 'T', 'S'};
+    return schools.any((s) => staffRoles.contains(s.roleCode.toUpperCase()));
+  }
 
-  /// 判斷是否同時具備多重角色
+  /// 判斷是否同時具備家長與教職多重角色
   bool get hasMultipleRoles => hasParentRole && hasTeacherRole;
 }
 

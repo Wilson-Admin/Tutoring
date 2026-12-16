@@ -131,6 +131,14 @@ class _LoginPageState extends State<LoginPage> {
         await prefs.setString('x_api_key', data.xApiKey);
         await prefs.setString('picLink', data.picLink);
         await prefs.setString('signLink', data.signLink);
+
+        // 同步後端回傳的 FCM 狀態（空字串代表未設定，進首頁會跳詢問視窗）
+        final rawFcm = data.fcm.trim();
+        final serverFcm = rawFcm.toLowerCase() == 'null' ? '' : rawFcm;
+        await prefs.setString('fcm_token', serverFcm);
+
+        debugPrint('');
+
         await prefs.setBool('is_logged_in', true);
 
         // 記錄所屬學校/分校資訊 (若有)
@@ -141,7 +149,7 @@ class _LoginPageState extends State<LoginPage> {
 
         // 判斷角色身分分佈：
         // 'P' 是家長；'A' (系統管理員)、'M' (主管)、'T' (老師)、'S' (櫃台 / 行政) 皆跳轉老師端
-        const Set<String> teacherSideRoles = {'M', 'T', 'S'};
+        const Set<String> teacherSideRoles = {'A','M', 'T', 'S'};
         final bool hasParent = data.schools.any(
               (s) => s.roleCode.toUpperCase() == 'P',
         );

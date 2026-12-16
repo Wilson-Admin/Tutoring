@@ -203,12 +203,10 @@ class _WelcomePageState extends State<WelcomePage> {
         return const LoginPage();
       }
 
-      // 先把原本快取的身分取出來
-      // 注意：您之前的程式碼家長有時用 'M' 有時用 'P'，建議統一。這裡先同時支援。
-      final savedRoleCode = prefs.getString('role_code') ?? '';
+      final savedRoleCode = (prefs.getString('role_code') ?? '').toUpperCase();
       final userNm = prefs.getString('user_nm') ?? '';
 
-      // 2. 已登入狀態 -> 嘗試換取今日最新 API Key
+      // 2. 已登入狀態 -> 嘗試換取今日最新 API Key 與最新 FCM 狀態
       final savedCredentials = await StorageService.getSavedCredentials();
       final phone = savedCredentials['phone'] ?? prefs.getString('user_no') ?? '';
       final password = savedCredentials['password'] ?? '';
@@ -225,9 +223,16 @@ class _WelcomePageState extends State<WelcomePage> {
             await prefs.setString('picLink', data.picLink);
             await prefs.setString('signLink', data.signLink);
 
-            // 核心修正點：如果原本已經有選擇身份，就尊重使用者的選擇，不要覆蓋
+            // 同步後端回傳的 FCM 狀態（空值代表未設定，進入首頁後會彈出詢問視窗）
+            final rawFcm = data.fcm.trim();
+            final serverFcm = rawFcm.toLowerCase() == 'null' ? '' : rawFcm;
+            await prefs.setString('fcm_token', serverFcm);
+
+            // 同步全域名稱通知器
+            AuthService.userNameNotifier.value = data.userNm;
+
+            // 若原本已經有選擇身份，保留使用者的選擇
             if (savedRoleCode.isNotEmpty) {
-              // 依照保留的身份進入首頁
               if (savedRoleCode == 'P') {
                 return ParentHomePage(userName: data.userNm);
               } else {
@@ -235,33 +240,44 @@ class _WelcomePageState extends State<WelcomePage> {
               }
             }
 
-            // ---------- 以下是第一次登入 (沒有 savedRoleCode) 的處理邏輯 ----------
+            // ---------- 以下為尚未記錄 savedRoleCode 時的分流邏輯 ----------
 
-            // 如果是多重身份，且沒有選擇過，導向選擇頁
+            // 廣播系統角色 (L) 導回登入頁處理
+            if (data.schools.any((s) => s.roleCode.toUpperCase() == 'L')) {
+              return const LoginPage();
+            }
+
+            // 同時具備家長與教職/管理多重角色 -> 導向身分選擇頁
             if (data.hasMultipleRoles) {
               return RoleSelectionPage(loginData: data);
             }
 
-            // 單一身份的處理
-            final currentRole = data.hasParentRole
-                ? 'P' // 建議統一使用 'P' 代表家長
-                : (data.schools.isNotEmpty ? data.schools.first.roleCode : 'T');
+            // 單一家長身分
+            if (data.hasParentRole) {
+              await prefs.setString('role_code', 'P');
+              return ParentHomePage(userName: data.userNm);
+            }
+
+            // 管理員 (A) / 主管 (M) / 櫃台 (S) / 老師 (T) -> 皆進入老師端
+            const rolePriority = ['A', 'M', 'S', 'T'];
+            final userRoleCodes = data.schools
+                .map((s) => s.roleCode.toUpperCase())
+                .toSet();
+            final currentRole = rolePriority.firstWhere(
+                  (code) => userRoleCodes.contains(code),
+              orElse: () => 'T',
+            );
 
             await prefs.setString('role_code', currentRole);
-
-            if (currentRole == 'P' || currentRole == 'M') {
-              return ParentHomePage(userName: data.userNm);
-            } else {
-              return TeacherHomePage(userName: data.userNm);
-            }
+            return TeacherHomePage(userName: data.userNm);
           }
         } catch (_) {
           // 網路連線異常時，使用本機快取身分降級進入
         }
       }
 
-      // 3. 快取身分回退判斷 (自動登入失敗，但之前有登入過)
-      if (savedRoleCode == 'P' || savedRoleCode == 'M') {
+      // 3. 快取身分回退判斷（僅 'P' 進家長端，其餘教職/主管/管理員進老師端）
+      if (savedRoleCode == 'P') {
         return ParentHomePage(userName: userNm);
       } else {
         return TeacherHomePage(userName: userNm);

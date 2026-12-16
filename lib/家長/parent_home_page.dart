@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
+import '../共用函式/fcm_prompt_dialog.dart';
 import '../共用函式/notice_detail_page.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
@@ -25,6 +26,8 @@ class ParentHomePage extends StatefulWidget {
 }
 
 class _ParentHomePageState extends State<ParentHomePage> {
+  late String _userName;
+
   List<CourseDetailItem> _todayCourses = [];
   bool _isLoadingCourses = false;
 
@@ -60,6 +63,12 @@ class _ParentHomePageState extends State<ParentHomePage> {
   @override
   void initState() {
     super.initState();
+    _userName = widget.userName;
+    if (AuthService.userNameNotifier.value.isEmpty) {
+      AuthService.userNameNotifier.value = widget.userName;
+    }
+    AuthService.userNameNotifier.addListener(_onUserNameChanged);
+    _syncUserNameFromPrefs();
     _fetchInitialData();
 
     // 每 10 秒自動在背景拉取未讀總數 (包含聊天室與公告)
@@ -67,12 +76,48 @@ class _ParentHomePageState extends State<ParentHomePage> {
       _fetchChatUnreadTotal();
       _fetchNoticeUnreadTotal();
     });
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndPromptFcm();
+    });
   }
 
   @override
   void dispose() {
+    AuthService.userNameNotifier.removeListener(_onUserNameChanged);
     _badgeTimer?.cancel();
     super.dispose();
+  }
+
+  /// 檢查 FCM 是否為空；為空時詢問是否開啟通知，選 YES 寫入 FCM，選 NO 關閉視窗
+  Future<void> _checkAndPromptFcm() async {
+    await FcmPromptDialog.checkAndShow(
+      context: context,
+      isParent: true,
+      defaultRoleCode: 'P',
+    );
+  }
+
+  void _onUserNameChanged() {
+    final latestName = AuthService.userNameNotifier.value.trim();
+    if (mounted && latestName.isNotEmpty && latestName != _userName) {
+      setState(() {
+        _userName = latestName;
+      });
+    }
+  }
+
+  Future<void> _syncUserNameFromPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedName = (prefs.getString('user_nm') ?? prefs.getString('userNm') ?? '').trim();
+    if (mounted && savedName.isNotEmpty && savedName != _userName) {
+      setState(() {
+        _userName = savedName;
+      });
+      if (AuthService.userNameNotifier.value != savedName) {
+        AuthService.userNameNotifier.value = savedName;
+      }
+    }
   }
 
   /// 取得今日日期字串 (yyyy-MM-dd)
@@ -381,7 +426,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
           Row(
             children: [
               Text(
-                '${widget.userName}，早安',
+                '$_userName，早安',
                 style: TextStyle(
                   fontSize: 22.sp,
                   fontWeight: FontWeight.w900,
@@ -393,13 +438,15 @@ class _ParentHomePageState extends State<ParentHomePage> {
               Expanded(child: Container()),
               // 👉 設定按鈕：使用 Navigator 跳轉至設定頁
               GestureDetector(
-                onTap: () {
+                onTap: () async{
                   Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (context) => const ParentSettingsPage(),
                     ),
                   );
+
+                  await _syncUserNameFromPrefs();
                 },
                 child: Icon(
                   Icons.settings,
