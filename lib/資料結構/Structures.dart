@@ -19,6 +19,8 @@ class LoginResponse {
 }
 
 class LoginData {
+  static const List<String> _staffRolePriority = ['A', 'M', 'S', 'T'];
+
   final String userNo;
   final String userNm;
   final String picLink;
@@ -39,14 +41,15 @@ class LoginData {
 
   factory LoginData.fromJson(Map<String, dynamic> json) {
     return LoginData(
-      userNo: json['userNo'] ?? '',
-      userNm: json['userNm'] ?? '',
-      picLink: json['picLink'] ?? '',
-      signLink: json['signLink'] ?? '',
-      fcm: json['fcm'] ?? '',
-      xApiKey: json['xApiKey'] ?? '',
+      userNo: (json['userNo'] ?? '').toString().trim(),
+      userNm: (json['userNm'] ?? '').toString().trim(),
+      picLink: (json['picLink'] ?? '').toString().trim(),
+      signLink: (json['signLink'] ?? json['signLnk'] ?? '').toString().trim(),
+      fcm: (json['fcm'] ?? '').toString().trim(),
+      xApiKey: (json['xApiKey'] ?? '').toString().trim(),
       schools: (json['schools'] as List<dynamic>?)
-          ?.map((e) => SchoolRole.fromJson(e))
+          ?.whereType()
+          .map((e) => SchoolRole.fromJson(Map<String, dynamic>.from(e)))
           .toList() ??
           [],
     );
@@ -64,6 +67,43 @@ class LoginData {
 
   /// 判斷是否同時具備家長與教職多重角色
   bool get hasMultipleRoles => hasParentRole && hasTeacherRole;
+
+  /// 取得可執行出勤打卡的分校清單（排除家長 P，依 depmNo 去重）
+  List<SchoolRole> getAttendanceSchools({String? preferredRoleCode}) {
+    final preferred = preferredRoleCode?.trim().toUpperCase();
+    final Map<String, SchoolRole> byDepmNo = {};
+
+    for (final s in schools) {
+      final depmNo = s.depmNo.trim();
+      final role = s.roleCode.trim().toUpperCase();
+      if (depmNo.isEmpty || !_staffRolePriority.contains(role)) continue;
+
+      final existing = byDepmNo[depmNo];
+      if (existing == null) {
+        byDepmNo[depmNo] = s;
+      } else if (preferred != null && preferred.isNotEmpty) {
+        if (role == preferred && existing.roleCode.toUpperCase() != preferred) {
+          byDepmNo[depmNo] = s;
+        }
+      } else {
+        final newRank = _staffRolePriority.indexOf(role);
+        final oldRank =
+        _staffRolePriority.indexOf(existing.roleCode.toUpperCase());
+        if (newRank >= 0 && (oldRank < 0 || newRank < oldRank)) {
+          byDepmNo[depmNo] = s;
+        }
+      }
+    }
+
+    return byDepmNo.values.toList();
+  }
+
+  /// 取得預設教職身分代碼（若有多重教職身分，優先序 A > M > S > T）
+  String get primaryStaffRoleCode {
+    final list = getAttendanceSchools();
+    if (list.isEmpty) return 'T';
+    return list.first.roleCode.toUpperCase();
+  }
 }
 
 class SchoolRole {
@@ -79,9 +119,9 @@ class SchoolRole {
 
   factory SchoolRole.fromJson(Map<String, dynamic> json) {
     return SchoolRole(
-      depmNo: json['depmNo'] ?? '',
-      depmNm: json['depmNm'] ?? '',
-      roleCode: json['roleCode'] ?? '',
+      depmNo: (json['depmNo'] ?? '').toString().trim(),
+      depmNm: (json['depmNm'] ?? '').toString().trim(),
+      roleCode: (json['roleCode'] ?? '').toString().trim().toUpperCase(),
     );
   }
 }

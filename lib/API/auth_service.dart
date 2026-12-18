@@ -11,6 +11,7 @@ import '../資料結構/AdminNoticeDetailResponse.dart';
 import '../資料結構/AdminNoticeListResponse.dart';
 import '../資料結構/AdminSurveyListResponse.dart';
 import '../資料結構/AdminSurveyStatisticsResponse.dart';
+import '../資料結構/AttendanceResponse.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
 import '../資料結構/CreateNoticeResponse.dart';
@@ -34,6 +35,16 @@ class AuthService {
   /// 全域使用者名稱通知器（更新名稱時即時通知各頁面刷新）
   static final ValueNotifier<String> userNameNotifier = ValueNotifier<String>('');
 
+  /// 登入後保留在記憶體的使用者資料結構（含 userNo、xApiKey、schools）
+  static LoginData? currentLoginData;
+
+  /// 清除登入暫存資料（登出時呼叫）
+  static void clearLoginSession() {
+    currentLoginData = null;
+    userNameNotifier.value = '';
+  }
+
+
   /// 統一自動產生帶有 Authorization Token 的 Headers
   static Map<String, String> _buildHeaders({
     String? xApiKey,
@@ -50,9 +61,10 @@ class AuthService {
   }
 
   /// 統一檢查 API 回傳訊息，若為憑證/Key過期或驗證失敗，一律自動登出
+  /// 統一檢查 API 回傳訊息，若為憑證/Key過期或驗證失敗，一律自動登出
   static void _handleAuthExpired(dynamic decoded) {
     if (decoded is Map<String, dynamic>) {
-      final msg = decoded['msg']?.toString() ?? '';
+      final msg = (decoded['msg'] ?? decoded['message'])?.toString() ?? '';
       if (msg.contains('X-API-Key 驗證失敗') ||
           msg.contains('已過期') ||
           (msg.contains('X-API-Key') && msg.contains('失敗'))) {
@@ -60,6 +72,7 @@ class AuthService {
       }
     }
   }
+
 
   /// 不限長度的 Debug Log 方法
   static void _log(String message, {String tag = 'API LOG'}) {
@@ -119,7 +132,12 @@ class AuthService {
       _handleAuthExpired(decoded);
 
       if (decoded is Map<String, dynamic>) {
-        return LoginResponse.fromJson(decoded);
+        final loginRes = LoginResponse.fromJson(decoded);
+        if (loginRes.success && loginRes.data != null) {
+          currentLoginData = loginRes.data;
+          userNameNotifier.value = loginRes.data!.userNm;
+        }
+        return loginRes;
       } else {
         return LoginResponse(
           success: false,
@@ -1812,8 +1830,6 @@ class AuthService {
 
   /// 變更使用者名稱 API (PUT /api/tutoring/users/name)
   /// 可操作等級：A / M / S / T / P
-  /// 變更使用者名稱 API (PUT /api/tutoring/users/name)
-  /// 可操作等級：A / M / S / T / P
   static Future updateUserName({
     required String userNm,
     required String userNo,
@@ -1876,6 +1892,166 @@ class AuthService {
       };
     }
   }
+
+
+  /// 本人歷史出勤查詢 API (GET /api/tutoring/attendance)
+  /// 可操作等級：A / M / S / T
+  /// [depmNo] 必填（4 碼學校編號）
+  /// [date] / [month] / [startDate] / [endDate] 皆為選填，未帶條件預設查今日
+  static Future<AttendanceResponse> getAttendance({
+    required String depmNo,
+    String? date,
+    String? month,
+    String? startDate,
+    String? endDate,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final queryParams = <String, String>{
+      'depmNo': depmNo,
+      if (date != null && date.isNotEmpty) 'date': date,
+      if (month != null && month.isNotEmpty) 'month': month,
+      if (startDate != null && startDate.isNotEmpty) 'startDate': startDate,
+      if (endDate != null && endDate.isNotEmpty) 'endDate': endDate,
+    };
+
+    final uri = Uri.parse('$baseUrl/api/tutoring/attendance')
+        .replace(queryParameters: queryParams);
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 本人歷史出勤查詢 ======\n'
+        'URL: $uri\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 本人歷史出勤查詢 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return AttendanceResponse.fromJson(decoded);
+      } else {
+        return AttendanceResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+          items: const [],
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 本人歷史出勤查詢異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return AttendanceResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        items: const [],
+      );
+    }
+  }
+
+
+  /// 本人 GPS 上下班打卡 API (POST /api/tutoring/attendance)
+  /// 可操作等級：A / M / S / T
+  /// [depmNo] 必填（4 碼學校編號）
+  /// [type] 必填：I 上班、O 下班、W 外出、B 返回
+  static Future<AttendancePunchResponse> submitAttendance({
+    required String depmNo,
+    required String type,
+    required double latitude,
+    required double longitude,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/attendance';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+    final requestBody = {
+      'depmNo': depmNo,
+      'type': type.toUpperCase(),
+      'latitude': latitude,
+      'longitude': longitude,
+    };
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 本人 GPS 打卡 ======\n'
+        'URL: $url\n'
+        'Method: POST\n'
+        'Headers:\n${encoder.convert(headers)}\n'
+        'Body:\n${encoder.convert(requestBody)}');
+
+    try {
+      final response = await http
+          .post(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode(requestBody),
+      )
+          .timeout(const Duration(seconds: 15));
+
+      final rawBody = utf8.decode(response.bodyBytes);
+      dynamic decoded;
+      try {
+        decoded = jsonDecode(rawBody);
+      } on FormatException {
+        _log('====== [HTTP RESPONSE] 本人 GPS 打卡（非 JSON）======\n'
+            'Status Code: ${response.statusCode}\n'
+            'Body:\n$rawBody');
+        return AttendancePunchResponse(
+          success: false,
+          message: '伺服器回傳格式不正確 (HTTP ${response.statusCode})',
+        );
+      }
+
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 本人 GPS 打卡 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return AttendancePunchResponse.fromJson(decoded);
+      } else {
+        return const AttendancePunchResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 本人 GPS 打卡異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const AttendancePunchResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+
 
 }
 

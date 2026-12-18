@@ -1082,6 +1082,7 @@ class _ParentSettingsPageState extends State<ParentSettingsPage> {
           controller: _accountController,
           backgroundColor: _softGrayBg,
           textColor: const Color(0xFF757575),
+          readOnly: true, // 新增
           inputFormatters: [
             FilteringTextInputFormatter.allow(RegExp(r'[a-zA-Z0-9]')),
           ],
@@ -1378,6 +1379,7 @@ class _ParentSettingsPageState extends State<ParentSettingsPage> {
     FocusNode? focusNode,
     Widget? trailing,
     List<TextInputFormatter>? inputFormatters,
+    bool readOnly = false, // 新增
   }) {
     return Container(
       height: 50.h,
@@ -1394,6 +1396,8 @@ class _ParentSettingsPageState extends State<ParentSettingsPage> {
               controller: controller,
               focusNode: focusNode,
               textAlign: TextAlign.center,
+              readOnly: readOnly, // 新增
+              enabled: !readOnly, // 新增
               textAlignVertical: TextAlignVertical.center,
               inputFormatters: inputFormatters,
               style: TextStyle(
@@ -1407,6 +1411,7 @@ class _ParentSettingsPageState extends State<ParentSettingsPage> {
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
+                disabledBorder: InputBorder.none, // 新增
               ),
             ),
           ),

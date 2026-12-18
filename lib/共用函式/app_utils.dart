@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../API/auth_service.dart';
 import '../main.dart';
 import '../登入/LoginPage.dart';
 import 'app_dialog.dart';
@@ -14,7 +15,6 @@ bool get isTablet {
 }
 
 
-/// 強制登出並導向登入頁面
 /// 強制登出並導向登入頁面
 Future<void> forceLogout([BuildContext? context, String message = 'X-API-Key 驗證失敗或已過期。']) async {
   final targetContext = context ?? navigatorKey.currentContext;
@@ -31,6 +31,7 @@ Future<void> forceLogout([BuildContext? context, String message = 'X-API-Key 驗
       final savedPhone = prefs.getString('saved_user_phone');
       final savedPassword = prefs.getString('saved_user_password');
 
+      AuthService.clearLoginSession();
       // 清除目前使用者的 Token 與登入狀態
       await prefs.remove('token');
       await prefs.remove('user_token');

@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
 import '../共用函式/CurvedNavigationBar/curved_navigation_bar.dart';
 import '../共用函式/fcm_prompt_dialog.dart';
+import 'teacher_attendance_page.dart';
 import 'teacher_contact_interaction_page.dart';
 import 'teacher_notification_page.dart';
 import 'teacher_settings_page.dart';
@@ -379,7 +380,16 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
                       ],
                       _buildQuickAction('接送通知', 'assets/webp/13.webp', const Color(0xFFFFEEEE), const Color(0xFFFF4D4F)),
                       SizedBox(width: 10.w),
-                      _buildQuickAction('上下班打卡', 'assets/webp/14.webp', const Color(0xFFFFF7E6), const Color(0xFFFA8C16)),
+                      _buildQuickAction('上下班打卡', 'assets/webp/14.webp', const Color(0xFFFFF7E6), const Color(0xFFFA8C16),
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => TeacherAttendancePage(userName: _userName),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   ),
                   SizedBox(height: 24.h),
@@ -494,8 +504,9 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
       String title,
       dynamic iconOrAsset,
       Color bgColor,
-      Color? iconColor, // 若 webp 本身是彩色圖、不需要染色，傳 null 即可
-      ) {
+      Color? iconColor, {
+        VoidCallback? onTap,
+      }) {
     Widget iconWidget;
     if (iconOrAsset is IconData) {
       iconWidget = Icon(iconOrAsset, color: iconColor, size: 24.sp);
@@ -504,36 +515,41 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
         iconOrAsset,
         width: 24.sp,
         height: 24.sp,
-        color: iconColor, // 單色透明圖會套用此顏色；傳 null 則顯示原圖顏色
+        color: iconColor,
         fit: BoxFit.contain,
       );
     } else {
       iconWidget = Icon(Icons.error, color: iconColor, size: 24.sp);
     }
 
-    return Column(
-      children: [
-        Container(
-          width: 70.w,
-          height: 60.h,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(14.r),
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        children: [
+          Container(
+            width: 70.w,
+            height: 60.h,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(14.r),
+            ),
+            child: iconWidget,
           ),
-          child: iconWidget,
-        ),
-        SizedBox(height: 6.h),
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 11.sp,
-            color: const Color(0xFF424242),
-            fontWeight: FontWeight.w500,
+          SizedBox(height: 6.h),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 11.sp,
+              color: const Color(0xFF424242),
+              fontWeight: FontWeight.w500,
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
+
 
 }

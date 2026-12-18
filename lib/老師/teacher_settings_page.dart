@@ -1024,6 +1024,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           controller: _accountController,
           backgroundColor: _softGrayBg,
           textColor: const Color(0xFF757575),
+          readOnly: true
         ),
 
         _buildSectionDivider(),
@@ -1035,6 +1036,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
           controller: _nameController,
           focusNode: _nameFocusNode,
           backgroundColor: _lightLavender,
+          readOnly: false,
           textColor: const Color(0xFF333333),
           trailing: GestureDetector(
             onTap: () => _nameFocusNode.requestFocus(),
@@ -1323,6 +1325,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
     required Color textColor,
     FocusNode? focusNode,
     Widget? trailing,
+    bool readOnly = false,
   }) {
     return Container(
       height: 50.h,
@@ -1338,6 +1341,8 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
             child: TextField(
               controller: controller,
               focusNode: focusNode,
+              readOnly: readOnly,
+              enabled: !readOnly,
               textAlign: TextAlign.center,
               textAlignVertical: TextAlignVertical.center,
               style: TextStyle(
@@ -1351,6 +1356,7 @@ class _TeacherSettingsPageState extends State<TeacherSettingsPage> {
                 enabledBorder: InputBorder.none,
                 focusedBorder: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
+                disabledBorder: InputBorder.none, // 新增
               ),
             ),
           ),
