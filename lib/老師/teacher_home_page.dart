@@ -6,6 +6,7 @@ import '../共用函式/CurvedNavigationBar/curved_navigation_bar.dart';
 import '../共用函式/fcm_prompt_dialog.dart';
 import 'teacher_attendance_page.dart';
 import 'teacher_contact_interaction_page.dart';
+import 'teacher_daily_page.dart';
 import 'teacher_notification_page.dart';
 import 'teacher_settings_page.dart';
 
@@ -161,7 +162,9 @@ class _TeacherHomePageState extends State<TeacherHomePage> {
             children: [
               _buildHomeDashboard(),
               const TeacherNotificationPage(),
-              Container(),
+              TeacherDailyPage(
+                isActive: _currentIndex == 2,
+              ),
               TeacherContactInteractionPage(
                 onUnreadChanged: (total) {
                   setState(() {

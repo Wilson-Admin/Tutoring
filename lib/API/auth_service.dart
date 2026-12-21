@@ -15,15 +15,20 @@ import '../資料結構/AttendanceResponse.dart';
 import '../資料結構/ChatListResponse.dart';
 import '../資料結構/CourseResponse.dart';
 import '../資料結構/CreateNoticeResponse.dart';
+import '../資料結構/DailyResponse.dart';
 import '../資料結構/DeleteNoticeResponse.dart';
+import '../資料結構/GoHomeResponse.dart';
 import '../資料結構/NoticeFormOptionsResponse.dart';
 import '../資料結構/NoticeResponse.dart';
+import '../資料結構/PaymentResponse.dart';
+import '../資料結構/PickupHistoryResponse.dart';
 import '../資料結構/Structures.dart';
 import 'package:googleapis_auth/auth_io.dart' as auth;
 
 import '../資料結構/StudentListResponse.dart';
 import '../資料結構/SurveyDetailResponse.dart';
 import '../資料結構/SurveyResponse.dart';
+import '../資料結構/TeacherDailyResponse.dart';
 
 class AuthService {
   static const String baseUrl = 'https://wilson-edu.com';
@@ -2051,6 +2056,874 @@ class AuthService {
     }
   }
 
+
+  /// 取得家長 GoHome 初始資訊 (GET /api/tutoring/gohome/init)
+  /// 可操作等級：P
+  static Future<GoHomeInitResponse> getGoHomeInit({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/gohome/init';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得 GoHome 初始資訊 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得 GoHome 初始資訊 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return GoHomeInitResponse.fromJson(decoded);
+      } else {
+        return const GoHomeInitResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得 GoHome 初始資訊異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const GoHomeInitResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 家長發送 GoHome 接送通知 (POST /api/tutoring/gohome)
+  /// 可操作等級：P
+  static Future<GoHomeSendResponse> sendGoHome({
+    required String csNo,
+    required int pickupMin,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/gohome';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+    final requestBody = {
+      'csNo': csNo.trim(),
+      'pickupMin': pickupMin,
+    };
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 發送 GoHome 接送通知 ======\n'
+        'URL: $url\n'
+        'Method: POST\n'
+        'Headers:\n${encoder.convert(headers)}\n'
+        'Body:\n${encoder.convert(requestBody)}');
+
+    try {
+      final response = await http
+          .post(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode(requestBody),
+      )
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 發送 GoHome 接送通知 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return GoHomeSendResponse.fromJson(decoded);
+      } else {
+        return const GoHomeSendResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 發送 GoHome 接送通知異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const GoHomeSendResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+
+  /// 取得家長待繳費列表 (GET /api/tutoring/payments/unpaid)
+  /// 可操作等級：P
+  static Future<UnpaidPaymentResponse> getUnpaidPayments({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/payments/unpaid';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得待繳費列表 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得待繳費列表 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return UnpaidPaymentResponse.fromJson(decoded);
+      } else {
+        return const UnpaidPaymentResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得待繳費列表異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const UnpaidPaymentResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 取得家長繳費歷史列表 (GET /api/tutoring/payments/history)
+  /// 可操作等級：P
+  static Future<HistoryPaymentResponse> getPaymentHistory({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/payments/history';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得繳費歷史列表 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得繳費歷史列表 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return HistoryPaymentResponse.fromJson(decoded);
+      } else {
+        return const HistoryPaymentResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得繳費歷史列表異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const HistoryPaymentResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+
+  /// 家長端－取得接送通知紀錄 (GET /api/tutoring/pickups/history)
+  /// 可操作等級：P
+  static Future<PickupHistoryResponse> getPickupHistory({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/pickups/history';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得接送通知紀錄 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得接送通知紀錄 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return PickupHistoryResponse.fromJson(decoded);
+      } else {
+        return const PickupHistoryResponse(
+          success: false,
+          msg: '伺服器回傳格式不正確',
+          data: null,
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得接送通知紀錄異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const PickupHistoryResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        data: null,
+      );
+    }
+  }
+
+
+
+  /// 家長端－取得指定日期學生聯絡簿列表 (GET /api/tutoring/daily)
+  /// 可操作等級：P；[date] 格式 yyyy-MM-dd，null 預設今日
+  static Future<DailyListResponse> getDailyList({
+    String? date,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final queryParams = <String, String>{
+      if (date != null && date.isNotEmpty) 'date': date,
+    };
+    final uri = Uri.parse('$baseUrl/api/tutoring/daily').replace(
+      queryParameters: queryParams.isNotEmpty ? queryParams : null,
+    );
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得家長聯絡簿列表 ======\n'
+        'URL: $uri\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得家長聯絡簿列表 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyListResponse.fromJson(decoded);
+      } else {
+        return const DailyListResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得家長聯絡簿列表異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const DailyListResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 家長端－讀取聯絡簿明細 (GET /api/tutoring/daily/{dailyNo})
+  /// 可操作等級：P（開啟明細後端自動將登入家長的 U 更新為 R）
+  static Future<DailyDetailResponse> getDailyDetail({
+    required String dailyNo,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/daily/$dailyNo';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 讀取聯絡簿明細 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 讀取聯絡簿明細 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyDetailResponse.fromJson(decoded);
+      } else {
+        return const DailyDetailResponse(
+          success: false,
+          message: '伺服器回傳格式不正確',
+        );
+      }
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 讀取聯絡簿明細異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const DailyDetailResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 產生聯絡簿簽名檔名：S_{dailyNo}_{User-No}_yyyyMMddHHmmss.png
+  static String _buildDailySignFilename({
+    required String dailyNo,
+    required String userNo,
+  }) {
+    final now = DateTime.now();
+    final yyyy = now.year.toString().padLeft(4, '0');
+    final MM = now.month.toString().padLeft(2, '0');
+    final dd = now.day.toString().padLeft(2, '0');
+    final HH = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    return 'S_${dailyNo}_${userNo}_$yyyy$MM$dd$HH$mm$ss.png';
+  }
+
+  /// 家長端－聯絡簿回簽 (POST /api/tutoring/daily/{dailyNo}/reply)
+  /// 可操作等級：P；Request 必須包含 SIGN_FILE，reply 可為空
+  static Future<DailyReplyResponse> submitDailyReply({
+    required String dailyNo,
+    required String reply,
+    required Uint8List signBytes,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/tutoring/daily/$dailyNo/reply');
+    final request = http.MultipartRequest('POST', url);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    final dataJson = jsonEncode({'reply': reply});
+    final filename = _buildDailySignFilename(dailyNo: dailyNo, userNo: userNo);
+
+    request.fields['DATA'] = dataJson;
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        'SIGN_FILE',
+        signBytes,
+        filename: filename,
+        contentType: MediaType('image', 'png'),
+      ),
+    );
+
+    _log('====== [HTTP REQUEST] 聯絡簿回簽 ======\n'
+        'URL: $url\n'
+        'Method: POST\n'
+        'Headers: ${request.headers}\n'
+        'DATA: $dataJson\n'
+        'SIGN_FILE: $filename (${signBytes.length} bytes)');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 20));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 聯絡簿回簽 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyReplyResponse.fromJson(decoded);
+      }
+      return const DailyReplyResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 聯絡簿回簽異常 ======\nError: $e\n$stack');
+      return const DailyReplyResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 家長端－修改回簽 (PUT /api/tutoring/daily/{dailyNo}/reply?csNo={csNo})
+  /// 可操作等級：P；[signBytes] 為 null 時不重複上傳簽名圖
+  static Future<DailyReplyResponse> updateDailyReply({
+    required String dailyNo,
+    required String csNo,
+    required String reply,
+    Uint8List? signBytes,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final uri = Uri.parse('$baseUrl/api/tutoring/daily/$dailyNo/reply').replace(
+      queryParameters: {
+        if (csNo.trim().isNotEmpty) 'csNo': csNo.trim(),
+      },
+    );
+    final request = http.MultipartRequest('PUT', uri);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    final dataJson = jsonEncode({'reply': reply});
+    request.fields['DATA'] = dataJson;
+
+    String signLog = '無更新簽名檔';
+    if (signBytes != null && signBytes.isNotEmpty) {
+      final filename =
+      _buildDailySignFilename(dailyNo: dailyNo, userNo: userNo);
+      request.files.add(
+        http.MultipartFile.fromBytes(
+          'SIGN_FILE',
+          signBytes,
+          filename: filename,
+          contentType: MediaType('image', 'png'),
+        ),
+      );
+      signLog = '$filename (${signBytes.length} bytes)';
+    }
+
+    _log('====== [HTTP REQUEST] 修改聯絡簿回簽 ======\n'
+        'URL: $uri\n'
+        'Method: PUT\n'
+        'Headers: ${request.headers}\n'
+        'DATA: $dataJson\n'
+        'SIGN_FILE: $signLog');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 20));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 修改聯絡簿回簽 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyReplyResponse.fromJson(decoded);
+      }
+      return const DailyReplyResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 修改聯絡簿回簽異常 ======\nError: $e\n$stack');
+      return const DailyReplyResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+
+
+  /// 管理端－讀取單一學生指定日期聯絡簿 (GET /api/tutoring/daily?csNo=...&date=...)
+  /// 可操作等級：A / M / S / T
+  static Future<TeacherDailyStudentResponse> getTeacherStudentDaily({
+    required String csNo,
+    String? date,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final queryParams = <String, String>{
+      'csNo': csNo.trim(),
+      if (date != null && date.isNotEmpty) 'date': date,
+    };
+    final uri = Uri.parse('$baseUrl/api/tutoring/daily')
+        .replace(queryParameters: queryParams);
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 讀取學生聯絡簿 ======\n'
+        'URL: $uri\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 讀取學生聯絡簿 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return TeacherDailyStudentResponse.fromJson(decoded);
+      }
+      return const TeacherDailyStudentResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 讀取學生聯絡簿異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const TeacherDailyStudentResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 管理端－讀取九宮格設定 (GET /api/tutoring/daily/config)
+  /// 可操作等級：A / M / S / T
+  static Future<DailyConfigResponse> getDailyConfig({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/daily/config';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 讀取九宮格設定 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 讀取九宮格設定 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyConfigResponse.fromJson(decoded);
+      }
+      return const DailyConfigResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 讀取九宮格設定異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const DailyConfigResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 管理端－新增聯絡簿項目 (POST /api/tutoring/daily/items)
+  /// 可操作等級：A / M / S / T
+  static Future<DailyActionResponse> createDailyItems({
+    required Map<String, dynamic> data,
+    List<String> photoFilePaths = const [],
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/tutoring/daily/items');
+    final request = http.MultipartRequest('POST', url);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    final dataJson = jsonEncode(data);
+    request.fields['data'] = dataJson;
+
+    for (final path in photoFilePaths) {
+      if (path.trim().isEmpty) continue;
+      request.files.add(await http.MultipartFile.fromPath('photos', path));
+    }
+
+    _log('====== [HTTP REQUEST] 新增聯絡簿項目 ======\n'
+        'URL: $url\n'
+        'Method: POST\n'
+        'Headers: ${request.headers}\n'
+        'data: $dataJson\n'
+        'photos count: ${request.files.length}');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 新增聯絡簿項目 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyActionResponse.fromJson(decoded);
+      }
+      return const DailyActionResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 新增聯絡簿項目異常 ======\nError: $e\n$stack');
+      return const DailyActionResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 管理端－編輯/修改聯絡簿項目 (PUT /api/tutoring/daily/items)
+  /// 可操作等級：A / M / S / T
+  static Future<DailyActionResponse> updateDailyItem({
+    required Map<String, dynamic> data,
+    List<String> newPhotoFilePaths = const [],
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = Uri.parse('$baseUrl/api/tutoring/daily/items');
+    final request = http.MultipartRequest('PUT', url);
+
+    request.headers.addAll({
+      'Authorization': 'Bearer $commonToken',
+      'X-API-Key': xApiKey,
+      'X-User-No': userNo,
+      'X-Role-Code': roleCode,
+    });
+
+    final dataJson = jsonEncode(data);
+    request.fields['data'] = dataJson;
+
+    for (final path in newPhotoFilePaths) {
+      if (path.trim().isEmpty) continue;
+      request.files.add(await http.MultipartFile.fromPath('photos', path));
+    }
+
+    _log('====== [HTTP REQUEST] 編輯聯絡簿項目 ======\n'
+        'URL: $url\n'
+        'Method: PUT\n'
+        'Headers: ${request.headers}\n'
+        'data: $dataJson\n'
+        'new photos count: ${request.files.length}');
+
+    try {
+      final streamedResponse =
+      await request.send().timeout(const Duration(seconds: 25));
+      final response = await http.Response.fromStream(streamedResponse);
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+
+      _log('====== [HTTP RESPONSE] 編輯聯絡簿項目 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body: $decoded');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyActionResponse.fromJson(decoded);
+      }
+      return const DailyActionResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 編輯聯絡簿項目異常 ======\nError: $e\n$stack');
+      return const DailyActionResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+  /// 管理端－刪除聯絡簿項目 (DELETE /api/tutoring/daily/items)
+  /// 可操作等級：A / M / S / T
+  static Future<DailyActionResponse> deleteDailyItem({
+    required String csNo,
+    required String date,
+    required int dailySr,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/daily/items';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+    final requestBody = {
+      'csNo': csNo.trim(),
+      'date': date.trim(),
+      'dailySr': dailySr,
+    };
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 刪除聯絡簿項目 ======\n'
+        'URL: $url\n'
+        'Method: DELETE\n'
+        'Headers:\n${encoder.convert(headers)}\n'
+        'Body:\n${encoder.convert(requestBody)}');
+
+    try {
+      final response = await http
+          .delete(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode(requestBody),
+      )
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 刪除聯絡簿項目 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return DailyActionResponse.fromJson(decoded);
+      }
+      return const DailyActionResponse(
+        success: false,
+        message: '伺服器回傳格式不正確',
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 刪除聯絡簿項目異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const DailyActionResponse(
+        success: false,
+        message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
 
 
 }

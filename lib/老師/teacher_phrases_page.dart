@@ -6,15 +6,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../共用函式/app_dialog.dart';
 
 class TeacherPhrasesPage extends StatefulWidget {
-  const TeacherPhrasesPage({super.key});
+  /// true 時點擊片語會直接 Navigator.pop(context, phrase) 回傳所選片語
+  final bool isSelectionMode;
 
-  @override
-  State<TeacherPhrasesPage> createState() => _TeacherPhrasesPageState();
-}
+  const TeacherPhrasesPage({
+    super.key,
+    this.isSelectionMode = false,
+  });
 
-class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
-  // 頁籤分類
-  final List<String> _tabs = [
+  static const String storageKeyV4 = 'saved_custom_phrases_flat_v4';
+  static const String storageKeyV3 = 'saved_custom_phrases_map_v3';
+
+  /// 共用頁籤分類
+  static const List<String> categories = [
     '全部',
     '出席/請假',
     '作業/學習',
@@ -23,12 +27,6 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
     '活動/通知',
     '鼓勵/讚美',
   ];
-
-  int _currentTabIndex = 0;
-
-  final PageController _pageController = PageController();
-  final ScrollController _tabScrollController = ScrollController();
-  late Map<String, TextEditingController> _inputControllers;
 
   // ─── 系統固定預設（預設值全歸類在「全部」） ───
   static const Map<String, List<String>> _defaultPhrases = {
@@ -67,15 +65,89 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
     ]
   };
 
-  // 👈 新增：使用單一扁平化列表作為全域唯一資料源，完美支援跨分類的全域拖曳排序
-  List<Map<String, String>> _globalPhrases = [];
+  /// 建立預設扁平化片語清單
+  static List buildDefaultPhraseList() {
+    int idCounter = 0;
+    return _defaultPhrases['全部']!
+        .map(
+          (phrase) => {
+        'id': 'def_${idCounter++}',
+        'category': '全部',
+        'phrase': phrase,
+      },
+    )
+        .toList();
+  }
+
+  /// 供外部頁面（如老師聯絡簿）共用讀取最新常用片語
+  static Future<List> loadSavedPhrases() async {
+    final prefs = await SharedPreferences.getInstance();
+    final jsonStringV4 = prefs.getString(storageKeyV4);
+
+    if (jsonStringV4 != null && jsonStringV4.isNotEmpty) {
+      try {
+        final List<dynamic> decoded = jsonDecode(jsonStringV4);
+        return decoded
+            .whereType()
+            .map((e) => Map<String, String>.from(e))
+            .toList();
+      } catch (e) {
+        debugPrint('解析本地片語失敗 v4: $e');
+      }
+    }
+
+    // 若無 v4，嘗試讀取 v3 (舊版) 進行無痛轉換
+    final jsonStringV3 = prefs.getString(storageKeyV3);
+    if (jsonStringV3 != null && jsonStringV3.isNotEmpty) {
+      try {
+        final Map<String, dynamic> decoded = jsonDecode(jsonStringV3);
+        int idCounter = 0;
+        final List migrated = [];
+    decoded.forEach((key, value) {
+    if (value is List) {
+    for (final phrase in value) {
+    migrated.add({
+    'id': 'mig_${idCounter++}',
+    'category': key,
+    'phrase': phrase.toString(),
+    });
+    }
+    }
+    });
+    await prefs.setString(storageKeyV4, jsonEncode(migrated));
+    return migrated;
+    } catch (e) {
+    debugPrint('解析本地片語失敗 v3: $e');
+    }
+  }
+
+    // 若無任何紀錄，回傳預設值
+    return buildDefaultPhraseList();
+  }
+
+  @override
+  State<TeacherPhrasesPage> createState() => _TeacherPhrasesPageState();
+}
+
+class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
+  List<String> get _tabs => TeacherPhrasesPage.categories;
+
+  int _currentTabIndex = 0;
+
+  final PageController _pageController = PageController();
+  final ScrollController _tabScrollController = ScrollController();
+  late Map<String, TextEditingController> _inputControllers;
+
+  // 單一扁平化列表作為全域唯一資料源，支援跨分類的全域拖曳排序
+  List _globalPhrases = [];
   bool _isLoading = true;
 
   @override
   void initState() {
     super.initState();
     _inputControllers = {
-      for (var tab in _tabs) if (tab != '全部') tab: TextEditingController()
+      for (var tab in _tabs)
+        if (tab != '全部') tab: TextEditingController()
     };
     _loadCustomPhrases();
   }
@@ -93,57 +165,22 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
   /// 產生唯一 ID 給 ReorderableListView 使用
   String _generateId() => DateTime.now().microsecondsSinceEpoch.toString();
 
-  /// 載入片語，並提供從舊版 Map 結構無痛升級的機制
+  /// 載入片語（共用靜態讀取邏輯）
   Future<void> _loadCustomPhrases() async {
-    final prefs = await SharedPreferences.getInstance();
-    final jsonStringV4 = prefs.getString('saved_custom_phrases_flat_v4');
-
-    if (jsonStringV4 != null && jsonStringV4.isNotEmpty) {
-      try {
-        final List<dynamic> decoded = jsonDecode(jsonStringV4);
-        setState(() {
-          _globalPhrases = decoded.map((e) => Map<String, String>.from(e)).toList();
-          _isLoading = false;
-        });
-        return;
-      } catch (e) {
-        debugPrint('解析本地片語失敗 v4: $e');
-      }
-    }
-
-    // 若無 v4，嘗試讀取 v3 (舊版) 進行無痛轉換
-    final jsonStringV3 = prefs.getString('saved_custom_phrases_map_v3');
-    if (jsonStringV3 != null && jsonStringV3.isNotEmpty) {
-      try {
-        final Map<String, dynamic> decoded = jsonDecode(jsonStringV3);
-        int idCounter = 0;
-        _globalPhrases.clear();
-        decoded.forEach((key, value) {
-          if (value is List) {
-            for (var phrase in value) {
-              _globalPhrases.add({
-                'id': 'mig_${idCounter++}',
-                'category': key,
-                'phrase': phrase.toString(),
-              });
-            }
-          }
-        });
-        _saveCustomPhrases();
-        setState(() => _isLoading = false);
-        return;
-      } catch (e) {
-        debugPrint('解析本地片語失敗 v3: $e');
-      }
-    }
-
-    // 若無任何紀錄，載入預設值
-    _resetToDefault(showConfirm: false);
+    final loaded = await TeacherPhrasesPage.loadSavedPhrases();
+    if (!mounted) return;
+    setState(() {
+      _globalPhrases = loaded;
+      _isLoading = false;
+    });
   }
 
   Future<void> _saveCustomPhrases() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('saved_custom_phrases_flat_v4', jsonEncode(_globalPhrases));
+    await prefs.setString(
+      TeacherPhrasesPage.storageKeyV4,
+      jsonEncode(_globalPhrases),
+    );
   }
 
   /// 新增片語（自動給予分類屬性）
@@ -165,7 +202,7 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
     _saveCustomPhrases();
   }
 
-  /// 👈 核心邏輯：支援在「全部」與「子分類」中精準重排
+  /// 支援在「全部」與「子分類」中精準重排
   void _onReorder(String tabName, int oldIndex, int newIndex) {
     setState(() {
       if (oldIndex < newIndex) {
@@ -173,13 +210,11 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
       }
 
       if (tabName == '全部') {
-        // 在「全部」頁籤，直接調整全域順序
         final item = _globalPhrases.removeAt(oldIndex);
         _globalPhrases.insert(newIndex, item);
       } else {
-        // 在子分類，只針對該分類的項目進行重排，但不影響其他分類的穿插順序
         List<int> globalIndices = [];
-        List<Map<String, String>> filteredItems = [];
+        List filteredItems = [];
 
         for (int i = 0; i < _globalPhrases.length; i++) {
           if (_globalPhrases[i]['category'] == tabName) {
@@ -191,7 +226,6 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
         final item = filteredItems.removeAt(oldIndex);
         filteredItems.insert(newIndex, item);
 
-        // 將重排後的子項目放回原本對應的相對全域位置中
         for (int i = 0; i < globalIndices.length; i++) {
           _globalPhrases[globalIndices[i]] = filteredItems[i];
         }
@@ -213,15 +247,7 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
     }
 
     setState(() {
-      _globalPhrases.clear();
-      int idCounter = 0;
-      for (var phrase in _defaultPhrases['全部']!) {
-        _globalPhrases.add({
-          'id': 'def_${idCounter++}',
-          'category': '全部',
-          'phrase': phrase,
-        });
-      }
+      _globalPhrases = TeacherPhrasesPage.buildDefaultPhraseList();
 
       for (var controller in _inputControllers.values) {
         controller.clear();
@@ -276,7 +302,9 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                     children: [
                       Expanded(
                         child: InkWell(
-                          borderRadius: BorderRadius.only(bottomLeft: Radius.circular(18.r)),
+                          borderRadius: BorderRadius.only(
+                            bottomLeft: Radius.circular(18.r),
+                          ),
                           onTap: () => Navigator.pop(ctx, false),
                           child: Container(
                             alignment: Alignment.center,
@@ -295,12 +323,16 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                       Container(width: 1.0, color: const Color(0xFFE8E2D9)),
                       Expanded(
                         child: InkWell(
-                          borderRadius: BorderRadius.only(bottomRight: Radius.circular(18.r)),
+                          borderRadius: BorderRadius.only(
+                            bottomRight: Radius.circular(18.r),
+                          ),
                           onTap: () => Navigator.pop(ctx, true),
                           child: Container(
                             decoration: BoxDecoration(
                               color: const Color(0xFF1E2B48),
-                              borderRadius: BorderRadius.only(bottomRight: Radius.circular(18.r)),
+                              borderRadius: BorderRadius.only(
+                                bottomRight: Radius.circular(18.r),
+                              ),
                             ),
                             alignment: Alignment.center,
                             padding: EdgeInsets.symmetric(vertical: 14.h),
@@ -335,7 +367,8 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
 
   void _scrollToTab(int index) {
     if (!_tabScrollController.hasClients) return;
-    double offset = (index * 85.w) - (MediaQuery.of(context).size.width / 2) + 40.w;
+    double offset =
+        (index * 85.w) - (MediaQuery.of(context).size.width / 2) + 40.w;
     if (offset < 0) offset = 0;
     final maxScroll = _tabScrollController.position.maxScrollExtent;
     if (offset > maxScroll) offset = maxScroll;
@@ -353,7 +386,7 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
       backgroundColor: const Color(0xFFF7F9FC),
       appBar: AppBar(
         title: Text(
-          '聯絡簿/作業 常用片語',
+          widget.isSelectionMode ? '選擇常用片語' : '聯絡簿/作業 常用片語',
           style: TextStyle(
             fontSize: 18.sp,
             fontWeight: FontWeight.bold,
@@ -363,7 +396,11 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
         backgroundColor: Colors.white,
         elevation: 0.5,
         leading: IconButton(
-          icon: Icon(Icons.arrow_back_ios_new, color: const Color(0xFF1E1E1E), size: 20.w),
+          icon: Icon(
+            Icons.arrow_back_ios_new,
+            color: const Color(0xFF1E1E1E),
+            size: 20.w,
+          ),
           onPressed: () => Navigator.pop(context),
         ),
         centerTitle: true,
@@ -399,16 +436,23 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                           },
                           child: AnimatedContainer(
                             duration: const Duration(milliseconds: 180),
-                            padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 8.h),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 16.w,
+                              vertical: 8.h,
+                            ),
                             decoration: BoxDecoration(
-                              color: isSelected ? const Color(0xFF5C59FD) : const Color(0xFFF1F0FE),
+                              color: isSelected
+                                  ? const Color(0xFF5C59FD)
+                                  : const Color(0xFFF1F0FE),
                               borderRadius: BorderRadius.circular(22.r),
                             ),
                             alignment: Alignment.center,
                             child: Text(
                               _tabs[index],
                               style: TextStyle(
-                                color: isSelected ? Colors.white : const Color(0xFF6461FE),
+                                color: isSelected
+                                    ? Colors.white
+                                    : const Color(0xFF6461FE),
                                 fontWeight: FontWeight.bold,
                                 fontSize: 14.sp,
                               ),
@@ -423,7 +467,7 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                 Row(
                   children: [
                     Text(
-                      '常用句',
+                      widget.isSelectionMode ? '點擊即可插入常用句' : '常用句',
                       style: TextStyle(
                         fontSize: 13.sp,
                         fontWeight: FontWeight.bold,
@@ -432,7 +476,10 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                     ),
                     SizedBox(width: 8.w),
                     const Expanded(
-                      child: Divider(color: Color(0xFF8C86FF), thickness: 1.2),
+                      child: Divider(
+                        color: Color(0xFF8C86FF),
+                        thickness: 1.2,
+                      ),
                     ),
                   ],
                 ),
@@ -452,12 +499,13 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                       final tabName = _tabs[index];
                       final isAllTab = tabName == '全部';
 
-                      // 過濾要顯示的清單
-                      List<Map<String, String>> pagePhrases = [];
+                      List pagePhrases = [];
                       if (isAllTab) {
                         pagePhrases = List.from(_globalPhrases);
                       } else {
-                        pagePhrases = _globalPhrases.where((e) => e['category'] == tabName).toList();
+                        pagePhrases = _globalPhrases
+                            .where((e) => e['category'] == tabName)
+                            .toList();
                       }
 
                       return Column(
@@ -469,24 +517,46 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                               children: [
                                 Expanded(
                                   child: Container(
-                                    constraints: BoxConstraints(minHeight: 46.h, maxHeight: 120.h),
-                                    padding: EdgeInsets.symmetric(horizontal: 14.w, vertical: 4.h),
+                                    constraints: BoxConstraints(
+                                      minHeight: 46.h,
+                                      maxHeight: 120.h,
+                                    ),
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 14.w,
+                                      vertical: 4.h,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: Colors.white,
-                                      borderRadius: BorderRadius.circular(20.r),
-                                      border: Border.all(color: const Color(0xFF8C86FF), width: 1.5),
+                                      borderRadius:
+                                      BorderRadius.circular(20.r),
+                                      border: Border.all(
+                                        color: const Color(0xFF8C86FF),
+                                        width: 1.5,
+                                      ),
                                     ),
                                     child: TextField(
-                                      controller: _inputControllers[tabName],
-                                      keyboardType: TextInputType.multiline,
+                                      controller:
+                                      _inputControllers[tabName],
+                                      keyboardType:
+                                      TextInputType.multiline,
                                       maxLines: null,
-                                      style: TextStyle(fontSize: 13.sp, height: 1.4),
+                                      style: TextStyle(
+                                        fontSize: 13.sp,
+                                        height: 1.4,
+                                      ),
                                       decoration: InputDecoration(
                                         border: InputBorder.none,
                                         isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(vertical: 8.h),
-                                        hintText: '自訂[$tabName]句子後按插入…',
-                                        hintStyle: TextStyle(color: const Color(0xFFBDBDBD), fontSize: 13.sp),
+                                        contentPadding:
+                                        EdgeInsets.symmetric(
+                                          vertical: 8.h,
+                                        ),
+                                        hintText:
+                                        '自訂[$tabName]句子後按插入…',
+                                        hintStyle: TextStyle(
+                                          color: const Color(0xFFBDBDBD),
+                                          fontSize: 13.sp,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -496,10 +566,13 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                                   onTap: () => _addPhrase(tabName),
                                   child: Container(
                                     height: 46.h,
-                                    padding: EdgeInsets.symmetric(horizontal: 18.w),
+                                    padding: EdgeInsets.symmetric(
+                                      horizontal: 18.w,
+                                    ),
                                     decoration: BoxDecoration(
                                       color: const Color(0xFF5C59FD),
-                                      borderRadius: BorderRadius.circular(20.r),
+                                      borderRadius:
+                                      BorderRadius.circular(20.r),
                                     ),
                                     alignment: Alignment.center,
                                     child: Text(
@@ -521,13 +594,18 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                                 ? Center(
                               child: Text(
                                 '此分類尚無常用片語',
-                                style: TextStyle(color: const Color(0xFF9E9E9E), fontSize: 14.sp),
+                                style: TextStyle(
+                                  color: const Color(0xFF9E9E9E),
+                                  fontSize: 14.sp,
+                                ),
                               ),
                             )
                                 : ReorderableListView.builder(
-                              physics: const BouncingScrollPhysics(),
-                              // 👈 修改：移除原廠白底方框陰影，並加上透明 Material 確保拖曳視覺純淨
-                              proxyDecorator: (Widget child, int index, Animation<double> animation) {
+                              physics:
+                              const BouncingScrollPhysics(),
+                              proxyDecorator: (Widget child,
+                                  int index,
+                                  Animation<double> animation) {
                                 return Material(
                                   type: MaterialType.transparency,
                                   elevation: 0,
@@ -535,7 +613,12 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                                   child: child,
                                 );
                               },
-                              onReorder: (oldIndex, newIndex) => _onReorder(tabName, oldIndex, newIndex),
+                              onReorder: (oldIndex, newIndex) =>
+                                  _onReorder(
+                                    tabName,
+                                    oldIndex,
+                                    newIndex,
+                                  ),
                               itemCount: pagePhrases.length,
                               itemBuilder: (context, idx) {
                                 final item = pagePhrases[idx];
@@ -543,16 +626,18 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
                               },
                             ),
                           ),
-                          if (isAllTab) ...[
+                          if (isAllTab && !widget.isSelectionMode) ...[
                             SizedBox(height: 10.h),
                             GestureDetector(
                               onTap: _resetToDefault,
                               child: Container(
                                 width: double.infinity,
-                                padding: EdgeInsets.symmetric(vertical: 14.h),
+                                padding:
+                                EdgeInsets.symmetric(vertical: 14.h),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFF6B66FF),
-                                  borderRadius: BorderRadius.circular(16.r),
+                                  borderRadius:
+                                  BorderRadius.circular(16.r),
                                 ),
                                 alignment: Alignment.center,
                                 child: Text(
@@ -579,13 +664,12 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
     );
   }
 
-  // 獨立抽出的項目 UI 組件
   Widget _buildPhraseItem(Map<String, String> item) {
     final id = item['id']!;
     final phrase = item['phrase']!;
 
     return Container(
-      key: ValueKey(id), // 必須提供唯一 Key 供 ReorderableListView 排序使用
+      key: ValueKey(id),
       width: double.infinity,
       margin: EdgeInsets.only(bottom: 10.h),
       padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 13.h),
@@ -598,28 +682,46 @@ class _TeacherPhrasesPageState extends State<TeacherPhrasesPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: Text(
-              phrase,
-              style: TextStyle(
-                color: const Color(0xFF2E2E2E),
-                fontSize: 13.5.sp,
-                height: 1.4,
-                fontWeight: FontWeight.w500,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.isSelectionMode
+                  ? () => Navigator.pop(context, phrase)
+                  : null,
+              child: Text(
+                phrase,
+                style: TextStyle(
+                  color: const Color(0xFF2E2E2E),
+                  fontSize: 13.5.sp,
+                  height: 1.4,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
-          GestureDetector(
-            onTap: () => _confirmDeletePhrase(id),
-            child: Padding(
-              padding: EdgeInsets.only(left: 8.w, top: 2.h),
-              child: Icon(
-                Icons.delete_outline,
-                size: 20.sp,
-                color: const Color(0xFF757575),
+          if (widget.isSelectionMode)
+            GestureDetector(
+              onTap: () => Navigator.pop(context, phrase),
+              child: Padding(
+                padding: EdgeInsets.only(left: 8.w, top: 2.h),
+                child: Icon(
+                  Icons.add_circle_outline_rounded,
+                  size: 20.sp,
+                  color: const Color(0xFF5C59FD),
+                ),
+              ),
+            )
+          else
+            GestureDetector(
+              onTap: () => _confirmDeletePhrase(id),
+              child: Padding(
+                padding: EdgeInsets.only(left: 8.w, top: 2.h),
+                child: Icon(
+                  Icons.delete_outline,
+                  size: 20.sp,
+                  color: const Color(0xFF757575),
+                ),
               ),
             ),
-          ),
-          // 提示可用於拖曳的圖示
           Padding(
             padding: EdgeInsets.only(left: 12.w, top: 2.h),
             child: Icon(

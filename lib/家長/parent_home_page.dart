@@ -10,7 +10,11 @@ import '../資料結構/CourseResponse.dart';
 import '../資料結構/Structures.dart';
 import '../資料結構/StudentListResponse.dart';
 import 'parent_chat_page.dart';
+import 'parent_daily_page.dart';
+import 'parent_go_home_page.dart';
 import 'parent_notification_page.dart';
+import 'parent_payment_page.dart';
+import 'parent_schedule_page.dart';
 import 'parent_settings_page.dart';
 import '../資料結構/NoticeResponse.dart'; // 新增這行以使用 NoticeItem
 // 👉 確保匯入了 CurvedNavigationBar 套件
@@ -27,6 +31,8 @@ class ParentHomePage extends StatefulWidget {
 
 class _ParentHomePageState extends State<ParentHomePage> {
   late String _userName;
+
+  int _unreadDailyTotal = 0; // 聯絡簿未讀總數
 
   List<CourseDetailItem> _todayCourses = [];
   bool _isLoadingCourses = false;
@@ -292,6 +298,11 @@ class _ParentHomePageState extends State<ParentHomePage> {
         ? (_unreadNoticeTotal > 99 ? '99+' : _unreadNoticeTotal.toString())
         : null;
 
+    final dailyBadgeText = _unreadDailyTotal > 0
+        ? (_unreadDailyTotal > 99 ? '99+' : _unreadDailyTotal.toString())
+        : null;
+
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => FocusScope.of(context).unfocus(),
@@ -317,7 +328,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
           items: [
             _buildBadgeIcon('assets/webp/8.webp', null, 0),
             _buildBadgeIcon('assets/webp/7.webp', noticeBadgeText, 1),
-            _buildBadgeIcon('assets/webp/10.webp', null, 2),
+            _buildBadgeIcon('assets/webp/10.webp', dailyBadgeText, 2),
             _buildBadgeIcon('assets/webp/9.webp', chatBadgeText, 3),
             _buildBadgeIcon('assets/webp/11.webp', null, 4),
           ],
@@ -336,7 +347,14 @@ class _ParentHomePageState extends State<ParentHomePage> {
                   });
                 },
               ), // index 1
-              Container(), // index 2
+              ParentDailyPage(
+                isActive: _currentIndex == 2,
+                onUnreadChanged: (count) {
+                  setState(() {
+                    _unreadDailyTotal = count;
+                  });
+                },
+              ), // index 2（
               ParentChatPage(
                 onUnreadChanged: (total) {
                   setState(() {
@@ -579,11 +597,45 @@ class _ParentHomePageState extends State<ParentHomePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.start,
             children: [
-              _buildQuickAction('Go home', Icons.location_on_outlined, const Color(0xFFFFEFEF), const Color(0xFFE55353)),
+              _buildQuickAction(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ParentGoHomePage(),
+                      ),
+                    );
+                  },
+                  'Go home', Icons.location_on_outlined, const Color(0xFFFFEFEF), const Color(0xFFE55353)),
               SizedBox(width: 16.w),
-              _buildQuickAction('課表', Icons.assignment_outlined, const Color(0xFFF3EFFF), const Color(0xFF8C52FF)),
+              _buildQuickAction(
+                  onTap: () {
+                    final selectedStudent =
+                    _students.isNotEmpty && _selectedStudentIndex < _students.length
+                        ? _students[_selectedStudentIndex]
+                        : null;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => ParentSchedulePage(
+                          csNo: selectedStudent?.csNo,
+                          csNm: selectedStudent?.csNm,
+                        ),
+                      ),
+                    );
+                  },
+                  '課表', Icons.assignment_outlined, const Color(0xFFF3EFFF), const Color(0xFF8C52FF)),
               SizedBox(width: 16.w),
-              _buildQuickAction('繳費', Icons.account_balance_wallet_outlined, const Color(0xFFFFF7E6), const Color(0xFFE69A00)),
+              _buildQuickAction(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => const ParentPaymentPage(),
+                      ),
+                    );
+                  },
+                  '繳費', Icons.account_balance_wallet_outlined, const Color(0xFFFFF7E6), const Color(0xFFE69A00)),
             ],
           ),
           SizedBox(height: 24.h),
@@ -839,18 +891,29 @@ class _ParentHomePageState extends State<ParentHomePage> {
     );
   }
 
-  Widget _buildQuickAction(String title, IconData icon, Color bgColor, Color iconColor) {
-    return Column(
-      children: [
-        Container(
-          width: 70.w,
-          height: 60.h,
-          decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(14.r)),
-          child: Icon(icon, color: iconColor, size: 24.sp),
-        ),
-        SizedBox(height: 6.h),
-        Text(title, style: TextStyle(fontSize: 11.sp, color: const Color(0xFF424242), fontWeight: FontWeight.w500)),
-      ],
+  Widget _buildQuickAction(
+      String title,
+      IconData icon,
+      Color bgColor,
+      Color iconColor, {
+        VoidCallback? onTap,
+      }) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Column(
+        children: [
+          Container(
+            width: 70.w,
+            height: 60.h,
+            decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(14.r)),
+            child: Icon(icon, color: iconColor, size: 24.sp),
+          ),
+          SizedBox(height: 6.h),
+          Text(title, style: TextStyle(fontSize: 11.sp, color: const Color(0xFF424242), fontWeight: FontWeight.w500)),
+        ],
+      ),
     );
   }
+
 }
