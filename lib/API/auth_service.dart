@@ -29,6 +29,7 @@ import '../資料結構/StudentListResponse.dart';
 import '../資料結構/SurveyDetailResponse.dart';
 import '../資料結構/SurveyResponse.dart';
 import '../資料結構/TeacherDailyResponse.dart';
+import '../資料結構/pickup_models.dart';
 
 class AuthService {
   static const String baseUrl = 'https://wilson-edu.com';
@@ -717,13 +718,11 @@ class AuthService {
 
     const encoder = JsonEncoder.withIndent('  ');
 
-    /*
+
     _log('====== [HTTP REQUEST] 取得聊天室列表 ======\n'
         'URL: $url\n'
         'Method: GET\n'
         'Headers:\n${encoder.convert(headers)}');
-
-     */
 
     try {
       final response = await http
@@ -733,12 +732,10 @@ class AuthService {
       final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
       final prettyResponseBody = encoder.convert(decoded);
 
-      /*
+
       _log('====== [HTTP RESPONSE] 取得聊天室列表 ======\n'
           'Status Code: ${response.statusCode}\n'
           'Body:\n$prettyResponseBody');
-
-       */
 
       _handleAuthExpired(decoded);
 
@@ -2921,6 +2918,134 @@ class AuthService {
       return const DailyActionResponse(
         success: false,
         message: '網路連線失敗，請檢查網路狀態或稍後再試。',
+      );
+    }
+  }
+
+
+  /// 老師/管理端－取得接送通知用學生列表 (GET /api/tutoring/students)
+  /// 可操作等級：A / M / S / T
+  static Future<PickupStudentListResponse> getPickupStudents({
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/students';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 取得接送通知學生列表 ======\n'
+        'URL: $url\n'
+        'Method: GET\n'
+        'Headers:\n${encoder.convert(headers)}');
+
+    try {
+      final response = await http
+          .get(Uri.parse(url), headers: headers)
+          .timeout(const Duration(seconds: 15));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 取得接送通知學生列表 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return PickupStudentListResponse.fromJson(decoded);
+      }
+      return const PickupStudentListResponse(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        items: <PickupStudentItem>[],
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 取得接送通知學生列表異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const PickupStudentListResponse(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        items: <PickupStudentItem>[],
+      );
+    }
+  }
+
+  /// 老師/管理端－通知家長來接學生 (POST /api/tutoring/pickups)
+  /// 可操作等級：A / M / S / T
+  static Future<PickupSendResult> sendPickupNotifications({
+    required List<String> csNos,
+    required String userNo,
+    required String xApiKey,
+    required String roleCode,
+  }) async {
+    final url = '$baseUrl/api/tutoring/pickups';
+    final headers = _buildHeaders(
+      xApiKey: xApiKey,
+      xUserNo: userNo,
+      xRoleCode: roleCode,
+    );
+    final requestBody = <String, dynamic>{
+      'students': csNos
+          .map((String csNo) => <String, String>{'csNo': csNo.trim()})
+          .toList(),
+    };
+
+    const encoder = JsonEncoder.withIndent('  ');
+
+    _log('====== [HTTP REQUEST] 通知家長來接學生 ======\n'
+        'URL: $url\n'
+        'Method: POST\n'
+        'Headers:\n${encoder.convert(headers)}\n'
+        'Body:\n${encoder.convert(requestBody)}');
+
+    try {
+      final response = await http
+          .post(
+        Uri.parse(url),
+        headers: headers,
+        body: jsonEncode(requestBody),
+      )
+          .timeout(const Duration(seconds: 20));
+
+      final dynamic decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final prettyResponseBody = encoder.convert(decoded);
+
+      _log('====== [HTTP RESPONSE] 通知家長來接學生 ======\n'
+          'Status Code: ${response.statusCode}\n'
+          'Body:\n$prettyResponseBody');
+
+      _handleAuthExpired(decoded);
+
+      if (decoded is Map<String, dynamic>) {
+        return PickupSendResult.fromJson(decoded);
+      }
+      return const PickupSendResult(
+        success: false,
+        msg: '伺服器回傳格式不正確',
+        total: 0,
+        successCount: 0,
+        failCount: 0,
+        items: <PickupSendItemResult>[],
+      );
+    } catch (e, stack) {
+      _log('====== [HTTP ERROR] 通知家長來接學生異常 ======\n'
+          'Error: $e\n'
+          'StackTrace: $stack');
+      return const PickupSendResult(
+        success: false,
+        msg: '網路連線失敗，請檢查網路狀態或稍後再試。',
+        total: 0,
+        successCount: 0,
+        failCount: 0,
+        items: <PickupSendItemResult>[],
       );
     }
   }

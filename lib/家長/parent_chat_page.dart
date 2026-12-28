@@ -1,24 +1,33 @@
-import 'dart:async'; // 👈 新增引入 Timer
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../API/auth_service.dart';
 import '../資料結構/ChatListResponse.dart';
-import 'ParentChatRoomPage.dart'; // 👈 引入即將建立的對話頁
+import 'ParentChatRoomPage.dart';
 
 class ParentChatPage extends StatefulWidget {
   final ValueChanged<int>? onUnreadChanged;
 
-  const ParentChatPage({super.key, this.onUnreadChanged});
+  /// 外層若使用 IndexedStack，請傳入 `_currentIndex == 3`
+  /// 避免尚未切到聊天分頁時就先建立 ParentChatRoomPage 觸發已讀 API
+  final bool isActive;
+
+  const ParentChatPage({
+    super.key,
+    this.onUnreadChanged,
+    this.isActive = true,
+  });
 
   @override
   State<ParentChatPage> createState() => _ParentChatPageState();
 }
 
 class _ParentChatPageState extends State<ParentChatPage> {
-  bool _isLoading = false;
+  bool _isLoading = true;
   List<ChatItem> _chats = [];
-  Timer? _refreshTimer; // 👈 新增：計時器變數
+  Timer? _refreshTimer;
+  bool _isNavigatingToRoom = false;
 
   // 頭像背景色調色盤
   final List<Color> _avatarColors = [
@@ -35,10 +44,19 @@ class _ParentChatPageState extends State<ParentChatPage> {
     _fetchParentChats();
     AuthService.userNameNotifier.addListener(_onUserNameChanged);
 
-    // 👈 新增：每 10 秒自動在背景刷新一次聊天列表
+    // 每 10 秒自動在背景刷新一次聊天列表
     _refreshTimer = Timer.periodic(const Duration(seconds: 10), (timer) {
       _fetchParentChats(isAutoRefresh: true);
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant ParentChatPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 從其他分頁切換回聊天分頁時，順便刷新最新資料與未讀數
+    if (!oldWidget.isActive && widget.isActive) {
+      _fetchParentChats(isAutoRefresh: true);
+    }
   }
 
   void _onUserNameChanged() {
@@ -50,14 +68,11 @@ class _ParentChatPageState extends State<ParentChatPage> {
   @override
   void dispose() {
     AuthService.userNameNotifier.removeListener(_onUserNameChanged);
-    // 👈 新增：離開頁面時務必取消計時器
     _refreshTimer?.cancel();
     super.dispose();
   }
 
-  // 👇 修改：加入 isAutoRefresh 參數
   Future<void> _fetchParentChats({bool isAutoRefresh = false}) async {
-    // 若是背景自動刷新則不顯示畫面中央的 loading
     if (_chats.isEmpty && !isAutoRefresh) {
       setState(() => _isLoading = true);
     }
@@ -65,8 +80,8 @@ class _ParentChatPageState extends State<ParentChatPage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
-      // 家長端固定帶入 P
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.getChats(
@@ -92,6 +107,58 @@ class _ParentChatPageState extends State<ParentChatPage> {
     }
   }
 
+  Future<void> _openChatRoom(ChatItem chat, Color avatarColor) async {
+    if (_isNavigatingToRoom) return;
+    _isNavigatingToRoom = true;
+
+    try {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ParentChatRoomPage(
+            chatId: chat.chatId,
+            chatName: '${chat.studentNm} 群組',
+            subTitle: chat.classNm,
+            themeColor: avatarColor,
+            studentPicLink: chat.studentPicLink,
+            showBackButton: true,
+          ),
+        ),
+      );
+
+      if (!mounted) return;
+
+      // 退出聊天室後，樂觀更新將未讀歸零
+      if (chat.unreadCount > 0) {
+        setState(() {
+          chat.unreadCount = 0;
+        });
+        final int newTotalUnread =
+        _chats.fold(0, (sum, item) => sum + item.unreadCount);
+        widget.onUnreadChanged?.call(newTotalUnread);
+      }
+
+      // 立刻觸發一次背景 API 刷新更新外部最新訊息
+      _fetchParentChats(isAutoRefresh: true);
+    } finally {
+      _isNavigatingToRoom = false;
+    }
+  }
+
+  /// 將後端相對路徑（例如 ~/School/Images/Student/xxx.jpg）轉為完整圖片網址
+  String? _resolveImageUrl(String? rawLink) {
+    if (rawLink == null) return null;
+    final trimmed = rawLink.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return Uri.encodeFull(trimmed);
+    }
+    final normalized =
+    trimmed.startsWith('~') ? trimmed.substring(1) : trimmed;
+    final path = normalized.startsWith('/') ? normalized : '/$normalized';
+    return Uri.encodeFull('${AuthService.baseUrl}$path');
+  }
+
   String _formatTime(String rawTime) {
     if (rawTime.isEmpty) return '';
     try {
@@ -113,17 +180,48 @@ class _ParentChatPageState extends State<ParentChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 初次載入中先顯示置中 loading，避免只有 1 位學生時短暫閃出列表頁
+    if (_isLoading && _chats.isEmpty) {
+      return const Center(
+        child: CircularProgressIndicator(color: Color(0xFF7C69FF)),
+      );
+    }
+
+    // 只有一位學生：直接顯示聊天室，不顯示列表與上方返回鍵
+    if (_chats.length == 1) {
+      if (!widget.isActive) {
+        return const SizedBox.shrink();
+      }
+      final singleChat = _chats.first;
+      return ParentChatRoomPage(
+        key: ValueKey(singleChat.chatId),
+        chatId: singleChat.chatId,
+        chatName: '${singleChat.studentNm} 群組',
+        subTitle: singleChat.classNm,
+        themeColor: _avatarColors[0],
+        studentPicLink: singleChat.studentPicLink,
+        showBackButton: false,
+        onMessagesRead: () {
+          if (!mounted) return;
+          if (singleChat.unreadCount > 0) {
+            setState(() {
+              singleChat.unreadCount = 0;
+            });
+            widget.onUnreadChanged?.call(0);
+          }
+        },
+      );
+    }
+
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => FocusScope.of(context).unfocus(),
       child: LayoutBuilder(
         builder: (context, constraints) {
-          // 👇 1. 加入 RefreshIndicator 元件
           return RefreshIndicator(
             onRefresh: () => _fetchParentChats(isAutoRefresh: false),
             color: const Color(0xFF7C69FF),
             backgroundColor: Colors.white,
-            // 👇 2. 設定 AlwaysScrollableScrollPhysics 支援下拉
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               child: ConstrainedBox(
@@ -132,7 +230,8 @@ class _ParentChatPageState extends State<ParentChatPage> {
                   minWidth: constraints.maxWidth,
                 ),
                 child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
+                  padding:
+                  EdgeInsets.symmetric(horizontal: 20.w, vertical: 12.h),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -146,14 +245,7 @@ class _ParentChatPageState extends State<ParentChatPage> {
                       ),
                       SizedBox(height: 20.h),
 
-                      if (_isLoading && _chats.isEmpty)
-                        Padding(
-                          padding: EdgeInsets.symmetric(vertical: 40.h),
-                          child: const Center(
-                            child: CircularProgressIndicator(color: Color(0xFF7C69FF)),
-                          ),
-                        )
-                      else if (_chats.isEmpty)
+                      if (_chats.isEmpty)
                         Padding(
                           padding: EdgeInsets.symmetric(vertical: 40.h),
                           child: Center(
@@ -169,46 +261,27 @@ class _ParentChatPageState extends State<ParentChatPage> {
                       else
                         ...List.generate(_chats.length, (index) {
                           final chat = _chats[index];
-                          final avatarColor = _avatarColors[index % _avatarColors.length];
+                          final avatarColor =
+                          _avatarColors[index % _avatarColors.length];
                           final initialLetter = chat.studentNm.isNotEmpty
                               ? chat.studentNm.substring(0, 1)
                               : '學';
 
                           return Padding(
                             padding: EdgeInsets.only(bottom: 12.h),
-                            // 👇 新增：點擊卡片跳轉至對話頁
                             child: GestureDetector(
-                              onTap: () async {
-                                await Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                    builder: (context) => ParentChatRoomPage(
-                                      chatId: chat.chatId,
-                                      chatName: '${chat.studentNm} 群組',
-                                      subTitle: chat.classNm,
-                                      themeColor: avatarColor,
-                                    ),
-                                  ),
-                                );
-
-                                // 退出聊天室後，樂觀更新將未讀歸零
-                                if (chat.unreadCount > 0) {
-                                  setState(() {
-                                    chat.unreadCount = 0;
-                                  });
-                                  int newTotalUnread = _chats.fold(0, (sum, item) => sum + item.unreadCount);
-                                  widget.onUnreadChanged?.call(newTotalUnread);
-                                }
-
-                                // 立刻觸發一次背景 API 刷新更新外部最新訊息
-                                _fetchParentChats(isAutoRefresh: true);
-                              },
+                              onTap: () => _openChatRoom(chat, avatarColor),
                               child: _buildChatCard(
                                 letter: initialLetter,
                                 avatarBgColor: avatarColor,
+                                studentPicLink: chat.studentPicLink,
                                 title: '${chat.studentNm} 群組',
-                                tag: chat.classNm.isNotEmpty ? chat.classNm : null,
-                                message: chat.lastMessage.isNotEmpty ? chat.lastMessage : '尚無對話記錄',
+                                tag: chat.classNm.isNotEmpty
+                                    ? chat.classNm
+                                    : null,
+                                message: chat.lastMessage.isNotEmpty
+                                    ? chat.lastMessage
+                                    : '尚無對話記錄',
                                 time: _formatTime(chat.lastMessageAt),
                                 badgeCount: chat.unreadCount,
                                 isHighlight: chat.unreadCount > 0,
@@ -230,9 +303,77 @@ class _ParentChatPageState extends State<ParentChatPage> {
     );
   }
 
+  /// 學生頭像：有圖顯示圓框大頭照；無圖、載入中或失敗皆顯示圓框預設樣式
+  Widget _buildAvatar({
+    required String letter,
+    required Color avatarBgColor,
+    String? studentPicLink,
+  }) {
+    Widget buildDefaultAvatar() {
+      return Container(
+        width: 48.w,
+        height: 48.w,
+        decoration: BoxDecoration(
+          color: avatarBgColor,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFFE5E7EB),
+            width: 1.5,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          letter,
+          style: TextStyle(
+            fontSize: 20.sp,
+            fontWeight: FontWeight.w900,
+            color: Colors.white,
+          ),
+        ),
+      );
+    }
+
+    final imageUrl = _resolveImageUrl(studentPicLink);
+    if (imageUrl == null) {
+      return buildDefaultAvatar();
+    }
+
+    return SizedBox(
+      width: 48.w,
+      height: 48.w,
+      child: Image.network(
+        imageUrl,
+        width: 48.w,
+        height: 48.w,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return Container(
+              width: 48.w,
+              height: 48.w,
+              foregroundDecoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFFE5E7EB),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(child: child),
+            );
+          }
+          return buildDefaultAvatar();
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return buildDefaultAvatar();
+        },
+      ),
+    );
+  }
+
   Widget _buildChatCard({
     required String letter,
     required Color avatarBgColor,
+    String? studentPicLink,
     required String title,
     required String message,
     required String time,
@@ -264,22 +405,10 @@ class _ParentChatPageState extends State<ParentChatPage> {
           Stack(
             clipBehavior: Clip.none,
             children: [
-              Container(
-                width: 48.w,
-                height: 48.w,
-                decoration: BoxDecoration(
-                  color: avatarBgColor,
-                  borderRadius: BorderRadius.circular(16.r),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  letter,
-                  style: TextStyle(
-                    fontSize: 20.sp,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                  ),
-                ),
+              _buildAvatar(
+                letter: letter,
+                avatarBgColor: avatarBgColor,
+                studentPicLink: studentPicLink,
               ),
               if (badgeCount > 0)
                 Positioned(
@@ -326,7 +455,10 @@ class _ParentChatPageState extends State<ParentChatPage> {
                     if (tag != null) ...[
                       SizedBox(width: 6.w),
                       Container(
-                        padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 2.h),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6.w,
+                          vertical: 2.h,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFFE2F8FC),
                           borderRadius: BorderRadius.circular(6.r),
@@ -350,8 +482,11 @@ class _ParentChatPageState extends State<ParentChatPage> {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 12.sp,
-                    fontWeight: isMessageBold ? FontWeight.bold : FontWeight.w400,
-                    color: isMessageBold ? const Color(0xFF2C3E50) : const Color(0xFF8B95A5),
+                    fontWeight:
+                    isMessageBold ? FontWeight.bold : FontWeight.w400,
+                    color: isMessageBold
+                        ? const Color(0xFF2C3E50)
+                        : const Color(0xFF8B95A5),
                   ),
                 ),
               ],

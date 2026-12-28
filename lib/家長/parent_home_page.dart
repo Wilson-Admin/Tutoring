@@ -16,8 +16,7 @@ import 'parent_notification_page.dart';
 import 'parent_payment_page.dart';
 import 'parent_schedule_page.dart';
 import 'parent_settings_page.dart';
-import '../資料結構/NoticeResponse.dart'; // 新增這行以使用 NoticeItem
-// 👉 確保匯入了 CurvedNavigationBar 套件
+import '../資料結構/NoticeResponse.dart';
 import '../共用函式/CurvedNavigationBar/curved_navigation_bar.dart';
 
 class ParentHomePage extends StatefulWidget {
@@ -44,7 +43,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
     {'bg': const Color(0xFFFFECEE), 'text': const Color(0xFFFF5A60)},
   ];
 
-  int _currentIndex = 0; // 預設 2: 學生管理首頁
+  int _currentIndex = 0;
   List<StudentItem> _students = [];
   int _selectedStudentIndex = 0;
   bool _isLoadingStudents = false;
@@ -56,14 +55,14 @@ class _ParentHomePageState extends State<ParentHomePage> {
 
   Timer? _badgeTimer;
 
-  // 👉 建立 GlobalKey 以控制 CurvedNavigationBar
+  // 建立 GlobalKey 以控制 CurvedNavigationBar
   final GlobalKey<CurvedNavigationBarState> _bottomNavigationKey = GlobalKey();
 
   final List _pillColors = [
-      {'dark': const Color(0xFF7079FB), 'light': const Color(0xFFEEF0FF)}, // 紫藍
-      {'dark': const Color(0xFF00875A), 'light': const Color(0xFFDDF5EB)}, // 綠
-      {'dark': const Color(0xFFC78300), 'light': const Color(0xFFFEF2D6)}, // 黃橘
-      {'dark': const Color(0xFFFF5A60), 'light': const Color(0xFFFFECEE)}, // 紅粉
+    {'dark': const Color(0xFF7079FB), 'light': const Color(0xFFEEF0FF)}, // 紫藍
+    {'dark': const Color(0xFF00875A), 'light': const Color(0xFFDDF5EB)}, // 綠
+    {'dark': const Color(0xFFC78300), 'light': const Color(0xFFFEF2D6)}, // 黃橘
+    {'dark': const Color(0xFFFF5A60), 'light': const Color(0xFFFFECEE)}, // 紅粉
   ];
 
   @override
@@ -115,7 +114,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
 
   Future<void> _syncUserNameFromPrefs() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedName = (prefs.getString('user_nm') ?? prefs.getString('userNm') ?? '').trim();
+    final savedName =
+    (prefs.getString('user_nm') ?? prefs.getString('userNm') ?? '').trim();
     if (mounted && savedName.isNotEmpty && savedName != _userName) {
       setState(() {
         _userName = savedName;
@@ -172,7 +172,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
     setState(() => _isLoadingStudents = true);
     final prefs = await SharedPreferences.getInstance();
     final userNo = prefs.getString('user_no') ?? '';
-    final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+    final xApiKey =
+        prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
     final roleCode = prefs.getString('role_code') ?? 'P';
 
     final res = await AuthService.getStudents(
@@ -203,7 +204,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
       final todayStr = _getTodayDateString();
 
@@ -243,7 +245,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '';
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.getChats(
@@ -267,7 +270,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final userNo = prefs.getString('user_no') ?? '0900000001';
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.getActiveNotices(
@@ -302,7 +306,6 @@ class _ParentHomePageState extends State<ParentHomePage> {
         ? (_unreadDailyTotal > 99 ? '99+' : _unreadDailyTotal.toString())
         : null;
 
-
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => FocusScope.of(context).unfocus(),
@@ -310,7 +313,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
         resizeToAvoidBottomInset: false,
         backgroundColor: const Color(0xFFF9FAFC),
 
-        // 👉 加入 CurvedNavigationBar 底部導航列
+        // CurvedNavigationBar 底部導航列
         bottomNavigationBar: CurvedNavigationBar(
           key: _bottomNavigationKey,
           index: _currentIndex,
@@ -321,6 +324,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
           animationCurve: Curves.fastOutSlowIn,
           animationDuration: const Duration(milliseconds: 350),
           onTap: (index) {
+            FocusScope.of(context).unfocus();
             setState(() {
               _currentIndex = index; // 點選切換畫面
             });
@@ -354,8 +358,9 @@ class _ParentHomePageState extends State<ParentHomePage> {
                     _unreadDailyTotal = count;
                   });
                 },
-              ), // index 2（
+              ), // index 2
               ParentChatPage(
+                isActive: _currentIndex == 3,
                 onUnreadChanged: (total) {
                   setState(() {
                     _unreadChatTotal = total;
@@ -370,7 +375,7 @@ class _ParentHomePageState extends State<ParentHomePage> {
     );
   }
 
-  /// 👉 處理圖標與未讀紅點 (配合 CurvedNavigationBar 使用)
+  /// 處理圖標與未讀紅點 (配合 CurvedNavigationBar 使用)
   /// [iconOrAsset] 可以傳入 IconData 或 String(Asset 路徑)
   Widget _buildBadgeIcon(dynamic iconOrAsset, String? badge, int itemIndex) {
     final bool isActive = _currentIndex == itemIndex;
@@ -430,7 +435,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
   }
 
   Widget _buildHomeDashboard() {
-    final currentStudentName = _students.isNotEmpty && _selectedStudentIndex < _students.length
+    final currentStudentName =
+    _students.isNotEmpty && _selectedStudentIndex < _students.length
         ? _students[_selectedStudentIndex].csNm
         : '';
 
@@ -454,10 +460,10 @@ class _ParentHomePageState extends State<ParentHomePage> {
               SizedBox(width: 6.w),
               Text('☀️', style: TextStyle(fontSize: 20.sp)),
               Expanded(child: Container()),
-              // 👉 設定按鈕：使用 Navigator 跳轉至設定頁
+              // 設定按鈕：使用 Navigator 跳轉至設定頁
               GestureDetector(
-                onTap: () async{
-                  Navigator.push(
+                onTap: () async {
+                  await Navigator.push(
                     context,
                     MaterialPageRoute(
                       builder: (context) => const ParentSettingsPage(),
@@ -480,7 +486,11 @@ class _ParentHomePageState extends State<ParentHomePage> {
             Padding(
               padding: EdgeInsets.symmetric(vertical: 8.h),
               child: const Center(
-                child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                child: SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               ),
             )
           else if (_students.isNotEmpty)
@@ -506,8 +516,11 @@ class _ParentHomePageState extends State<ParentHomePage> {
                       child: _buildStudentPill(
                         student.csNm,
                         isSelected: isSelected,
-                        bgColor: isSelected ? colorTheme['dark']! : colorTheme['light']!,
-                        textColor: isSelected ? Colors.white : colorTheme['dark']!,
+                        bgColor: isSelected
+                            ? colorTheme['dark']!
+                            : colorTheme['light']!,
+                        textColor:
+                        isSelected ? Colors.white : colorTheme['dark']!,
                       ),
                     ),
                   );
@@ -520,11 +533,19 @@ class _ParentHomePageState extends State<ParentHomePage> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('最新公告', style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: const Color(0xFF1E1E1E))),
+              Text(
+                '最新公告',
+                style: TextStyle(
+                  fontSize: 16.sp,
+                  fontWeight: FontWeight.bold,
+                  color: const Color(0xFF1E1E1E),
+                ),
+              ),
               GestureDetector(
                 onTap: () {
-                  // 👉 點擊「全部」時，觸發動畫平滑切換到通知頁 (index = 1)
-                  final CurvedNavigationBarState? navBarState = _bottomNavigationKey.currentState;
+                  // 點擊「全部」時，觸發動畫平滑切換到通知頁 (index = 1)
+                  final CurvedNavigationBarState? navBarState =
+                      _bottomNavigationKey.currentState;
                   if (navBarState != null) {
                     navBarState.setPage(1);
                   }
@@ -532,8 +553,19 @@ class _ParentHomePageState extends State<ParentHomePage> {
                 behavior: HitTestBehavior.opaque,
                 child: Row(
                   children: [
-                    Text('全部', style: TextStyle(fontSize: 13.sp, color: const Color(0xFF6B46C1), fontWeight: FontWeight.bold)),
-                    Icon(Icons.arrow_forward, size: 14.sp, color: const Color(0xFF6B46C1)),
+                    Text(
+                      '全部',
+                      style: TextStyle(
+                        fontSize: 13.sp,
+                        color: const Color(0xFF6B46C1),
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    Icon(
+                      Icons.arrow_forward,
+                      size: 14.sp,
+                      color: const Color(0xFF6B46C1),
+                    ),
                   ],
                 ),
               ),
@@ -548,7 +580,10 @@ class _ParentHomePageState extends State<ParentHomePage> {
                 ? Center(
               child: Text(
                 '目前無最新公告',
-                style: TextStyle(fontSize: 14.sp, color: const Color(0xFF9E9E9E)),
+                style: TextStyle(
+                  fontSize: 14.sp,
+                  color: const Color(0xFF9E9E9E),
+                ),
               ),
             )
                 : ListView.builder(
@@ -562,23 +597,23 @@ class _ParentHomePageState extends State<ParentHomePage> {
                 return Padding(
                   padding: EdgeInsets.only(right: 12.w),
                   child: GestureDetector(
-                      onTap: (){
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            // 傳入整包 NoticeItem 給第二層
-                            builder: (context) => NoticeDetailPage(notice: notice),
-                          ),
-                        );
-                      },
-                      child:
-                  _buildNoticeCard(
-                    isGradient: isGradient,
-                    badge: notice.pinTop == 'Y' ? '重要' : null,
-                    title: notice.title,
-                    date: _formatDateString(notice.startDate),
-                    icon: _getNoticeIcon(notice.noticeType),
-                  )),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (context) =>
+                              NoticeDetailPage(notice: notice),
+                        ),
+                      );
+                    },
+                    child: _buildNoticeCard(
+                      isGradient: isGradient,
+                      badge: notice.pinTop == 'Y' ? '重要' : null,
+                      title: notice.title,
+                      date: _formatDateString(notice.startDate),
+                      icon: _getNoticeIcon(notice.noticeType),
+                    ),
+                  ),
                 );
               },
             ),
@@ -586,56 +621,82 @@ class _ParentHomePageState extends State<ParentHomePage> {
           SizedBox(height: 22.h),
 
           // 今日課程
-          Text('今日課程', style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: const Color(0xFF1E1E1E))),
+          Text(
+            '今日課程',
+            style: TextStyle(
+              fontSize: 16.sp,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFF1E1E1E),
+            ),
+          ),
           SizedBox(height: 12.h),
           _buildTodayCoursesSection(),
           SizedBox(height: 22.h),
 
           // 快速功能
-          Text('快速功能', style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: const Color(0xFF1E1E1E))),
+          Text(
+            '快速功能',
+            style: TextStyle(
+              fontSize: 16.sp,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFF1E1E1E),
+            ),
+          ),
           SizedBox(height: 12.h),
           Row(
             mainAxisAlignment: MainAxisAlignment.start,
             children: [
               _buildQuickAction(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ParentGoHomePage(),
-                      ),
-                    );
-                  },
-                  'Go home', Icons.location_on_outlined, const Color(0xFFFFEFEF), const Color(0xFFE55353)),
+                'Go home',
+                Icons.location_on_outlined,
+                const Color(0xFFFFEFEF),
+                const Color(0xFFE55353),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ParentGoHomePage(),
+                    ),
+                  );
+                },
+              ),
               SizedBox(width: 16.w),
               _buildQuickAction(
-                  onTap: () {
-                    final selectedStudent =
-                    _students.isNotEmpty && _selectedStudentIndex < _students.length
-                        ? _students[_selectedStudentIndex]
-                        : null;
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => ParentSchedulePage(
-                          csNo: selectedStudent?.csNo,
-                          csNm: selectedStudent?.csNm,
-                        ),
+                '課表',
+                Icons.assignment_outlined,
+                const Color(0xFFF3EFFF),
+                const Color(0xFF8C52FF),
+                onTap: () {
+                  final selectedStudent = _students.isNotEmpty &&
+                      _selectedStudentIndex < _students.length
+                      ? _students[_selectedStudentIndex]
+                      : null;
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => ParentSchedulePage(
+                        csNo: selectedStudent?.csNo,
+                        csNm: selectedStudent?.csNm,
                       ),
-                    );
-                  },
-                  '課表', Icons.assignment_outlined, const Color(0xFFF3EFFF), const Color(0xFF8C52FF)),
+                    ),
+                  );
+                },
+              ),
               SizedBox(width: 16.w),
               _buildQuickAction(
-                  onTap: () {
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (context) => const ParentPaymentPage(),
-                      ),
-                    );
-                  },
-                  '繳費', Icons.account_balance_wallet_outlined, const Color(0xFFFFF7E6), const Color(0xFFE69A00)),
+                '繳費',
+                Icons.account_balance_wallet_outlined,
+                const Color(0xFFFFF7E6),
+                const Color(0xFFE69A00),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const ParentPaymentPage(),
+                    ),
+                  );
+                },
+              ),
             ],
           ),
           SizedBox(height: 24.h),
@@ -660,13 +721,16 @@ class _ParentHomePageState extends State<ParentHomePage> {
     }
 
     // 取得目前選中學生的 courseNos 做二次防呆過濾
-    final currentStudent = (_students.isNotEmpty && _selectedStudentIndex < _students.length)
+    final currentStudent =
+    (_students.isNotEmpty && _selectedStudentIndex < _students.length)
         ? _students[_selectedStudentIndex]
         : null;
     final allowedCourseNos = currentStudent?.courseNos ?? [];
 
     final filteredCourses = allowedCourseNos.isNotEmpty
-        ? _todayCourses.where((c) => allowedCourseNos.contains(c.courseNo)).toList()
+        ? _todayCourses
+        .where((c) => allowedCourseNos.contains(c.courseNo))
+        .toList()
         : _todayCourses;
 
     final todayStr = _getTodayDateString();
@@ -674,11 +738,14 @@ class _ParentHomePageState extends State<ParentHomePage> {
     // 將課程與今日堂次展平並依上課時間排序
     final List displayItems = [];
     for (final course in filteredCourses) {
-      final todayLessons = course.lessons.where((l) => l.courseDate == todayStr).toList();
+      final todayLessons =
+      course.lessons.where((l) => l.courseDate == todayStr).toList();
       if (todayLessons.isNotEmpty) {
         for (final lesson in todayLessons) {
           displayItems.add({
-            'time': lesson.startTime.isNotEmpty ? lesson.startTime : course.startTime,
+            'time': lesson.startTime.isNotEmpty
+                ? lesson.startTime
+                : course.startTime,
             'title': course.courseNm,
             'status': lesson.status,
           });
@@ -692,7 +759,8 @@ class _ParentHomePageState extends State<ParentHomePage> {
       }
     }
 
-    displayItems.sort((a, b) => (a['time'] as String).compareTo(b['time'] as String));
+    displayItems
+        .sort((a, b) => (a['time'] as String).compareTo(b['time'] as String));
 
     if (displayItems.isEmpty) {
       return Container(
@@ -723,12 +791,16 @@ class _ParentHomePageState extends State<ParentHomePage> {
         final String? badgeText = status.isNotEmpty ? status : null;
 
         return Padding(
-          padding: EdgeInsets.only(bottom: index == displayItems.length - 1 ? 0 : 10.h),
+          padding: EdgeInsets.only(
+            bottom: index == displayItems.length - 1 ? 0 : 10.h,
+          ),
           child: _buildCourseCard(
             time: time,
             title: title,
-            timeBgColor: isOngoing ? const Color(0xFFE3F7EE) : colorTheme['bg']!,
-            timeColor: isOngoing ? const Color(0xFF00A36C) : colorTheme['text']!,
+            timeBgColor:
+            isOngoing ? const Color(0xFFE3F7EE) : colorTheme['bg']!,
+            timeColor:
+            isOngoing ? const Color(0xFF00A36C) : colorTheme['text']!,
             isHighlight: isOngoing,
             statusBadge: badgeText,
           ),
@@ -746,23 +818,48 @@ class _ParentHomePageState extends State<ParentHomePage> {
   }) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
-      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(16.r)),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(16.r),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 14.sp, color: iconColor),
           SizedBox(width: 4.w),
-          Text(text, style: TextStyle(fontSize: 11.sp, fontWeight: FontWeight.bold, color: textColor)),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 11.sp,
+              fontWeight: FontWeight.bold,
+              color: textColor,
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _buildStudentPill(String name, {required bool isSelected, required Color bgColor, required Color textColor}) {
+  Widget _buildStudentPill(
+      String name, {
+        required bool isSelected,
+        required Color bgColor,
+        required Color textColor,
+      }) {
     return Container(
       padding: EdgeInsets.symmetric(horizontal: 18.w, vertical: 7.h),
-      decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(20.r)),
-      child: Text(name, style: TextStyle(fontSize: 13.sp, fontWeight: FontWeight.bold, color: textColor)),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(20.r),
+      ),
+      child: Text(
+        name,
+        style: TextStyle(
+          fontSize: 13.sp,
+          fontWeight: FontWeight.bold,
+          color: textColor,
+        ),
+      ),
     );
   }
 
@@ -857,9 +954,15 @@ class _ParentHomePageState extends State<ParentHomePage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16.r),
-        border: isHighlight ? Border.all(color: const Color(0xFF00B074), width: 1.5) : null,
+        border: isHighlight
+            ? Border.all(color: const Color(0xFF00B074), width: 1.5)
+            : null,
         boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.02), blurRadius: 6, offset: const Offset(0, 2)),
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 6,
+            offset: const Offset(0, 2),
+          ),
         ],
       ),
       child: Row(
@@ -868,21 +971,50 @@ class _ParentHomePageState extends State<ParentHomePage> {
             width: 55.w,
             height: 50.w,
             padding: EdgeInsets.symmetric(horizontal: 5.w, vertical: 5.w),
-            decoration: BoxDecoration(color: timeBgColor, borderRadius: BorderRadius.circular(14.r)),
-            child: Center(child:Text(time, style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.bold, color: timeColor))),
+            decoration: BoxDecoration(
+              color: timeBgColor,
+              borderRadius: BorderRadius.circular(14.r),
+            ),
+            child: Center(
+              child: Text(
+                time,
+                style: TextStyle(
+                  fontSize: 12.sp,
+                  fontWeight: FontWeight.bold,
+                  color: timeColor,
+                ),
+              ),
+            ),
           ),
           SizedBox(width: 14.w),
-          Text(title, style: TextStyle(fontSize: 15.sp, fontWeight: FontWeight.bold, color: const Color(0xFF2C3E50))),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 15.sp,
+              fontWeight: FontWeight.bold,
+              color: const Color(0xFF2C3E50),
+            ),
+          ),
           const Spacer(),
           if (statusBadge != null)
             Container(
               padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 4.h),
-              decoration: BoxDecoration(color: const Color(0xFF00A86B), borderRadius: BorderRadius.circular(12.r)),
+              decoration: BoxDecoration(
+                color: const Color(0xFF00A86B),
+                borderRadius: BorderRadius.circular(12.r),
+              ),
               child: Row(
                 children: [
                   Icon(Icons.play_arrow, size: 12.sp, color: Colors.white),
                   SizedBox(width: 2.w),
-                  Text(statusBadge, style: TextStyle(fontSize: 11.sp, color: Colors.white, fontWeight: FontWeight.bold)),
+                  Text(
+                    statusBadge,
+                    style: TextStyle(
+                      fontSize: 11.sp,
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -906,14 +1038,23 @@ class _ParentHomePageState extends State<ParentHomePage> {
           Container(
             width: 70.w,
             height: 60.h,
-            decoration: BoxDecoration(color: bgColor, borderRadius: BorderRadius.circular(14.r)),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(14.r),
+            ),
             child: Icon(icon, color: iconColor, size: 24.sp),
           ),
           SizedBox(height: 6.h),
-          Text(title, style: TextStyle(fontSize: 11.sp, color: const Color(0xFF424242), fontWeight: FontWeight.w500)),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 11.sp,
+              color: const Color(0xFF424242),
+              fontWeight: FontWeight.w500,
+            ),
+          ),
         ],
       ),
     );
   }
-
 }

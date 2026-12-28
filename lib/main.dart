@@ -63,6 +63,10 @@ void main() async{
     ),
   );
 
+  await SystemChrome.setPreferredOrientations([
+    DeviceOrientation.portraitUp,
+  ]);
+
   runApp(
     kDebugMode
         ? const GlobalDeviceSwitcherOverlay(child: RestartWidget(child: MyApp()))

@@ -53,7 +53,9 @@ class ChatListData {
           ?.map((e) => CourseInfo.fromJson(e))
           .toList() ??
           [],
-      total: json['total'] is int ? json['total'] : int.tryParse('${json['total']}') ?? 0,
+      total: json['total'] is int
+          ? json['total']
+          : int.tryParse('${json['total']}') ?? 0,
       unreadTotal: json['unreadTotal'] is int
           ? json['unreadTotal']
           : int.tryParse('${json['unreadTotal']}') ?? 0,
@@ -64,6 +66,7 @@ class ChatListData {
 class ChatItem {
   final String chatId;
   final String csNo;
+  final String? studentPicLink;
   final String studentNm;
   final int classNo;
   final String classNm;
@@ -76,6 +79,7 @@ class ChatItem {
   ChatItem({
     required this.chatId,
     required this.csNo,
+    this.studentPicLink,
     required this.studentNm,
     required this.classNo,
     required this.classNm,
@@ -87,11 +91,15 @@ class ChatItem {
   });
 
   factory ChatItem.fromJson(Map<String, dynamic> json) {
+    final rawPic = json['studentPicLink'] ?? json['StudentPicLink'];
     return ChatItem(
       chatId: json['chatId']?.toString() ?? '',
       csNo: json['csNo']?.toString() ?? '',
+      studentPicLink: rawPic?.toString(),
       studentNm: json['studentNm']?.toString() ?? '',
-      classNo: json['classNo'] is int ? json['classNo'] : int.tryParse('${json['classNo']}') ?? 0,
+      classNo: json['classNo'] is int
+          ? json['classNo']
+          : int.tryParse('${json['classNo']}') ?? 0,
       classNm: json['classNm']?.toString() ?? '',
       depmNo: json['depmNo']?.toString() ?? '',
       lastMessage: json['lastMessage']?.toString() ?? '',
@@ -134,7 +142,9 @@ class ClassInfo {
 
   factory ClassInfo.fromJson(Map<String, dynamic> json) {
     return ClassInfo(
-      classNo: json['classNo'] is int ? json['classNo'] : int.tryParse('${json['classNo']}') ?? 0,
+      classNo: json['classNo'] is int
+          ? json['classNo']
+          : int.tryParse('${json['classNo']}') ?? 0,
       classNm: json['classNm']?.toString() ?? '',
       depmNo: json['depmNo']?.toString() ?? '',
     );

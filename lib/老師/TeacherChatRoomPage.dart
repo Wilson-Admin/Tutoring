@@ -1,22 +1,22 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:image_picker/image_picker.dart';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../API/auth_service.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../API/auth_service.dart';
 import '../共用函式/custom_link_preview_widget.dart';
 import '../共用函式/image_download_util.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class TeacherChatRoomPage extends StatefulWidget {
   final String chatId;
   final String chatName;
   final String subTitle;
   final Color themeColor;
+  final String? studentPicLink;
+  final String? schoolName;
 
   const TeacherChatRoomPage({
     super.key,
@@ -24,6 +24,8 @@ class TeacherChatRoomPage extends StatefulWidget {
     required this.chatName,
     required this.subTitle,
     required this.themeColor,
+    this.studentPicLink,
+    this.schoolName,
   });
 
   @override
@@ -42,6 +44,7 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
   String _currentUserNo = '';
 
   Map<String, dynamic>? _chatInfo;
+  final Map<String, String> _memberPicMap = {};
 
   bool _isSending = false;
   Timer? _refreshTimer;
@@ -79,13 +82,116 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
     await _fetchMessages();
   }
 
-  Future<void> _fetchMessages({bool loadMore = false, bool isAutoRefresh = false}) async {
+  /// 從 chat.members 建立 userNo -> userPicLink 對照表
+  void _updateMemberPicMap(dynamic chatData) {
+    if (chatData is! Map) return;
+    final members = chatData['members'];
+    if (members is! List) return;
+
+    for (final member in members) {
+      if (member is! Map) continue;
+      final userNo =
+      (member['userNo'] ?? member['UserNo'] ?? '').toString().trim();
+      if (userNo.isEmpty) continue;
+
+      final roleCode =
+      (member['roleCode'] ?? member['RoleCode'] ?? '').toString().trim();
+      final rawPic = (member['userPicLink'] ?? member['UserPicLink'] ?? '')
+          .toString()
+          .trim();
+
+      if (rawPic.isNotEmpty) {
+        _memberPicMap[userNo] = rawPic;
+        if (roleCode.isNotEmpty) {
+          _memberPicMap['$userNo|$roleCode'] = rawPic;
+        }
+      } else {
+        if (roleCode.isNotEmpty) {
+          _memberPicMap.remove('$userNo|$roleCode');
+        }
+        _memberPicMap.remove(userNo);
+      }
+    }
+  }
+
+  /// 取得留言者大頭照路徑（優先取訊息自帶欄位，再從 members 對照）
+  String? _getAuthorPicLink(Map<String, dynamic> msg) {
+    final directPic = (msg['userPicLink'] ??
+        msg['UserPicLink'] ??
+        msg['authorPicLink'] ??
+        '')
+        .toString()
+        .trim();
+    if (directPic.isNotEmpty) {
+      return directPic;
+    }
+
+    final authorNo =
+    (msg['authorNo'] ?? msg['AuthorNo'] ?? '').toString().trim();
+    if (authorNo.isEmpty) return null;
+
+    final roleCode =
+    (msg['roleCode'] ?? msg['RoleCode'] ?? '').toString().trim();
+    if (roleCode.isNotEmpty) {
+      final byRole = _memberPicMap['$authorNo|$roleCode'];
+      if (byRole != null && byRole.isNotEmpty) {
+        return byRole;
+      }
+    }
+    return _memberPicMap[authorNo];
+  }
+
+  /// 優先取外部傳入的 studentPicLink，若無則嘗試從 _chatInfo 取得
+  String? get _effectiveStudentPicLink {
+    final fromWidget = widget.studentPicLink?.trim();
+    if (fromWidget != null && fromWidget.isNotEmpty) {
+      return fromWidget;
+    }
+    final fromChatInfo =
+    (_chatInfo?['studentPicLink'] ?? _chatInfo?['StudentPicLink'])
+        ?.toString()
+        .trim();
+    if (fromChatInfo != null && fromChatInfo.isNotEmpty) {
+      return fromChatInfo;
+    }
+    return null;
+  }
+
+  /// 取得分校名稱（優先取外部傳入，若無則嘗試從 _chatInfo 取得）
+  String get _effectiveSchoolName {
+    final fromWidget = (widget.schoolName ?? '').trim();
+    if (fromWidget.isNotEmpty) return fromWidget;
+    return (_chatInfo?['depmNm'] ?? _chatInfo?['DepmNm'] ?? '')
+        .toString()
+        .trim();
+  }
+
+  /// 將後端相對路徑（例如 ~/School/Images/User/xxx.jpg）轉為完整圖片網址
+  String? _resolveImageUrl(String? rawLink) {
+    if (rawLink == null) return null;
+    final trimmed = rawLink.trim().replaceAll('\\', '/');
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed.contains('%') ? trimmed : Uri.encodeFull(trimmed);
+    }
+    final normalized =
+    trimmed.startsWith('~') ? trimmed.substring(1) : trimmed;
+    final path = normalized.startsWith('/') ? normalized : '/$normalized';
+    final fullUrl = '${AuthService.baseUrl}$path';
+    return fullUrl.contains('%') ? fullUrl : Uri.encodeFull(fullUrl);
+  }
+
+  Future<void> _fetchMessages({
+    bool loadMore = false,
+    bool isAutoRefresh = false,
+  }) async {
     if (_isLoading) return;
-    if (!isAutoRefresh) setState(() => _isLoading = true);
+    if (!isAutoRefresh && mounted) setState(() => _isLoading = true);
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'T';
 
       final res = await AuthService.getChatMessages(
@@ -97,13 +203,18 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
         roleCode: roleCode,
       );
 
+      if (!mounted) return;
+
       if (res['success'] == true && res['data'] != null) {
         final data = res['data'];
         final List<dynamic> fetchedMessages = data['messages'] ?? [];
         final reversedFetched = fetchedMessages.reversed.toList();
 
         setState(() {
-          _chatInfo = data['chat'];
+          if (data['chat'] != null) {
+            _chatInfo = Map<String, dynamic>.from(data['chat']);
+            _updateMemberPicMap(_chatInfo);
+          }
 
           if (loadMore) {
             _hasMore = data['hasMore'] ?? false;
@@ -111,8 +222,17 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
             _messages.addAll(reversedFetched);
           } else if (isAutoRefresh && _messages.isNotEmpty) {
             for (var fetchedMsg in reversedFetched) {
-              final existingIndex = _messages.indexWhere((m) => m['messageId'] == fetchedMsg['messageId']);
+              final existingIndex = _messages
+                  .indexWhere((m) => m['messageId'] == fetchedMsg['messageId']);
               if (existingIndex != -1) {
+                final oldMsg = _messages[existingIndex];
+                if (fetchedMsg['type'] == 'recalled' &&
+                    (fetchedMsg['authorNo'] == null ||
+                        fetchedMsg['authorNo'] == '')) {
+                  fetchedMsg['authorNo'] = oldMsg['authorNo'];
+                  fetchedMsg['authorName'] = oldMsg['authorName'];
+                  fetchedMsg['roleCode'] = oldMsg['roleCode'];
+                }
                 _messages[existingIndex] = fetchedMsg;
               } else {
                 _messages.insert(0, fetchedMsg);
@@ -144,7 +264,7 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
       final mm = dt.minute.toString().padLeft(2, '0');
       return '$weekdayStr $hh:$mm';
     } catch (_) {
-      return timeStr.substring(11, 16);
+      return timeStr.length >= 16 ? timeStr.substring(11, 16) : timeStr;
     }
   }
 
@@ -156,7 +276,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'T';
 
       final res = await AuthService.sendChatMessage(
@@ -166,6 +287,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
         xApiKey: xApiKey,
         roleCode: roleCode,
       );
+
+      if (!mounted) return;
 
       if (res['success'] == true && res['data'] != null) {
         _textController.clear();
@@ -182,11 +305,9 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
           );
         }
       } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(res['msg'] ?? '發送失敗')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res['msg'] ?? '發送失敗')),
+        );
       }
     } catch (e) {
       debugPrint('[ChatRoom] 發送訊息發生異常: $e');
@@ -197,14 +318,13 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
     }
   }
 
-  // 👇 新增：收回訊息邏輯
-  // 👇 修改：收回訊息邏輯，確保收回後氣泡不會亂跳
   Future<void> _recallMessage(String? messageId) async {
     if (messageId == null) return;
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'T';
 
       final res = await AuthService.recallChatMessage(
@@ -219,15 +339,14 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
 
       if (res['success'] == true && res['data'] != null) {
         setState(() {
-          // 找到該筆訊息並更新為收回狀態
           final index = _messages.indexWhere((m) => m['messageId'] == messageId);
           if (index != -1) {
-            // 👈 關鍵修正：取出舊訊息的作者資訊，強制塞給新訊息，避免後端漏給導致氣泡跑到左側
             final oldMsg = _messages[index];
             final newMsg = Map<String, dynamic>.from(res['data']);
 
             newMsg['authorNo'] = oldMsg['authorNo'];
             newMsg['authorName'] = oldMsg['authorName'];
+            newMsg['roleCode'] = oldMsg['roleCode'];
 
             _messages[index] = newMsg;
           }
@@ -261,7 +380,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
           child: Wrap(
             children: [
               ListTile(
-                leading: const Icon(Icons.photo_camera, color: Color(0xFF6C63FF)),
+                leading:
+                const Icon(Icons.photo_camera, color: Color(0xFF6C63FF)),
                 title: const Text('拍照'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -269,7 +389,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.photo_library, color: Color(0xFF00B074)),
+                leading:
+                const Icon(Icons.photo_library, color: Color(0xFF00B074)),
                 title: const Text('從相簿選取'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -297,7 +418,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
       setState(() => _isSending = true);
 
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'T';
 
       final res = await AuthService.sendChatImageMessage(
@@ -364,33 +486,42 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                 appBar: PreferredSize(
                   preferredSize: Size.fromHeight(80.h),
                   child: Builder(
-                      builder: (BuildContext innerContext) {
-                        return AppBar(
-                          backgroundColor: Colors.black,
-                          elevation: 0,
-                          toolbarHeight: 80.h,
-                          leading: Center(
-                            child: IconButton(
-                              padding: EdgeInsets.all(8.w),
-                              iconSize: 30.sp,
-                              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-                              onPressed: () => Navigator.pop(context),
+                    builder: (BuildContext innerContext) {
+                      return AppBar(
+                        backgroundColor: Colors.black,
+                        elevation: 0,
+                        toolbarHeight: 80.h,
+                        leading: Center(
+                          child: IconButton(
+                            padding: EdgeInsets.all(8.w),
+                            iconSize: 30.sp,
+                            icon: const Icon(
+                              Icons.arrow_back_ios_new,
+                              color: Colors.white,
                             ),
+                            onPressed: () => Navigator.pop(context),
                           ),
-                          actions: [
-                            IconButton(
-                              padding: EdgeInsets.all(8.w),
-                              iconSize: 30.sp,
-                              icon: const Icon(Icons.download, color: Colors.white),
-                              tooltip: '下載圖片',
-                              onPressed: () {
-                                ImageDownloadUtil.saveImageToGallery(innerContext, imageUrl);
-                              },
+                        ),
+                        actions: [
+                          IconButton(
+                            padding: EdgeInsets.all(8.w),
+                            iconSize: 30.sp,
+                            icon: const Icon(
+                              Icons.download,
+                              color: Colors.white,
                             ),
-                            SizedBox(width: 16.w),
-                          ],
-                        );
-                      }
+                            tooltip: '下載圖片',
+                            onPressed: () {
+                              ImageDownloadUtil.saveImageToGallery(
+                                innerContext,
+                                imageUrl,
+                              );
+                            },
+                          ),
+                          SizedBox(width: 16.w),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 body: SafeArea(
@@ -454,7 +585,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
 
     if (url != null) {
       return Column(
-        crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment:
+        isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Text(
             text,
@@ -492,9 +624,12 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
     );
   }
 
-  // 👇 修改：加入 isMe 判斷，並支援收回邏輯
-  void _showTextOptions(BuildContext context, Map<String, dynamic> msg, {required bool isMe}) {
-    if (msg['type'] == 'recalled') return; // 已收回的訊息禁用長按
+  void _showTextOptions(
+      BuildContext context,
+      Map<String, dynamic> msg, {
+        required bool isMe,
+      }) {
+    if (msg['type'] == 'recalled') return;
 
     final bool isText = msg['type'] == 'text' || msg['type'] == null;
 
@@ -508,7 +643,7 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isText) // 只有純文字才顯示複製
+              if (isText)
                 ListTile(
                   leading: const Icon(Icons.copy, color: Colors.black54),
                   title: const Text('複製文字'),
@@ -516,16 +651,23 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                     Clipboard.setData(ClipboardData(text: msg['text'] ?? ''));
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已複製到剪貼簿'), duration: Duration(seconds: 2)),
+                      const SnackBar(
+                        content: Text('已複製到剪貼簿'),
+                        duration: Duration(seconds: 2),
+                      ),
                     );
                   },
                 ),
-              if (isMe) // 只有自己發的才允許收回
+              if (isMe)
                 ListTile(
-                  leading: const Icon(Icons.settings_backup_restore, color: Colors.red),
-                  title: const Text('收回訊息', style: TextStyle(color: Colors.red)),
+                  leading: const Icon(
+                    Icons.settings_backup_restore,
+                    color: Colors.red,
+                  ),
+                  title:
+                  const Text('收回訊息', style: TextStyle(color: Colors.red)),
                   onTap: () async {
-                    Navigator.pop(context); // 先關閉選單
+                    Navigator.pop(context);
                     await _recallMessage(msg['messageId']);
                   },
                 ),
@@ -542,38 +684,168 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
       backgroundColor: const Color(0xFFF8F8FC),
       resizeToAvoidBottomInset: false,
       appBar: _buildAppBar(),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              reverse: true,
-              padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
-              itemCount: _messages.length + (_isLoading && !_hasMore ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (index == _messages.length) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(8.0),
-                      child: CircularProgressIndicator(color: Color(0xFF5E60CE)),
-                    ),
-                  );
-                }
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollController,
+                reverse: true,
+                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+                itemCount: _messages.length + (_isLoading && !_hasMore ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (index == _messages.length) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(8.0),
+                        child: CircularProgressIndicator(
+                          color: Color(0xFF5E60CE),
+                        ),
+                      ),
+                    );
+                  }
 
-                final msg = _messages[index];
-                final isMe = msg['authorNo'] == _currentUserNo;
+                  final msg = _messages[index];
+                  final isMe = msg['authorNo'] == _currentUserNo;
 
-                return isMe ? _buildMyMessage(msg) : _buildOtherMessage(msg);
-              },
+                  return isMe ? _buildMyMessage(msg) : _buildOtherMessage(msg);
+                },
+              ),
             ),
+            _buildBottomInputArea(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// AppBar 頭像：有學生大頭照則顯示圓框圖，無圖/失敗則維持圓框群組圖示
+  Widget _buildAppBarAvatar() {
+    Widget buildDefaultAvatar() {
+      return Container(
+        width: 40.w,
+        height: 40.w,
+        decoration: BoxDecoration(
+          color: widget.themeColor,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFFE5E7EB),
+            width: 1.5,
           ),
-          _buildBottomInputArea(),
-        ],
+        ),
+        alignment: Alignment.center,
+        child: const Icon(Icons.people_alt, color: Colors.white),
+      );
+    }
+
+    final imageUrl = _resolveImageUrl(_effectiveStudentPicLink);
+    if (imageUrl == null) {
+      return buildDefaultAvatar();
+    }
+
+    return SizedBox(
+      width: 40.w,
+      height: 40.w,
+      child: Image.network(
+        imageUrl,
+        width: 40.w,
+        height: 40.w,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return Container(
+              width: 40.w,
+              height: 40.w,
+              foregroundDecoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFFE5E7EB),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(child: child),
+            );
+          }
+          return buildDefaultAvatar();
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return buildDefaultAvatar();
+        },
+      ),
+    );
+  }
+
+  /// 留言者圓框頭像：有 userPicLink 顯示圓框大頭照；無圖/載入中/失敗顯示圓框預設綠底首字
+  Widget _buildMemberAvatar({
+    required String avatarChar,
+    String? userPicLink,
+  }) {
+    Widget buildDefaultAvatar() {
+      return Container(
+        width: 36.w,
+        height: 36.w,
+        decoration: BoxDecoration(
+          color: const Color(0xFF00B074),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFFE5E7EB),
+            width: 1.5,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          avatarChar,
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 14.sp,
+          ),
+        ),
+      );
+    }
+
+    final imageUrl = _resolveImageUrl(userPicLink);
+    if (imageUrl == null) {
+      return buildDefaultAvatar();
+    }
+
+    return SizedBox(
+      width: 36.w,
+      height: 36.w,
+      child: Image.network(
+        imageUrl,
+        width: 36.w,
+        height: 36.w,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return Container(
+              width: 36.w,
+              height: 36.w,
+              foregroundDecoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFFE5E7EB),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(child: child),
+            );
+          }
+          return buildDefaultAvatar();
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return buildDefaultAvatar();
+        },
       ),
     );
   }
 
   PreferredSizeWidget _buildAppBar() {
+    final schoolName = _effectiveSchoolName;
+
     return AppBar(
       backgroundColor: const Color(0xFFF8F8FC),
       elevation: 0,
@@ -590,15 +862,7 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
       ),
       title: Row(
         children: [
-          Container(
-            width: 40.w,
-            height: 40.w,
-            decoration: BoxDecoration(
-              color: widget.themeColor,
-              borderRadius: BorderRadius.circular(12.r),
-            ),
-            child: const Icon(Icons.people_alt, color: Colors.white),
-          ),
+          _buildAppBarAvatar(),
           SizedBox(width: 12.w),
           Expanded(
             child: Column(
@@ -607,26 +871,41 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
               children: [
                 Text(
                   widget.chatName,
-                  style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: Colors.black),
+                  style: TextStyle(
+                    fontSize: 16.sp,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
                 ),
                 SizedBox(height: 2.h),
                 Row(
                   children: [
-                    Container(
-                      padding: EdgeInsets.symmetric(horizontal: 6.w, vertical: 2.h),
-                      decoration: BoxDecoration(
-                        color: widget.themeColor.withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(4.r),
+                    if (schoolName.isNotEmpty) ...[
+                      Container(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: 6.w,
+                          vertical: 2.h,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.themeColor.withOpacity(0.2),
+                          borderRadius: BorderRadius.circular(4.r),
+                        ),
+                        child: Text(
+                          schoolName,
+                          style: TextStyle(
+                            fontSize: 10.sp,
+                            color: widget.themeColor,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                       ),
-                      child: Text(
-                        '中正國中',
-                        style: TextStyle(fontSize: 10.sp, color: widget.themeColor, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    SizedBox(width: 6.w),
+                      SizedBox(width: 6.w),
+                    ],
                     Flexible(
                       child: Text(
-                        _chatInfo != null ? '${_chatInfo!['memberCount']} 位成員' : widget.subTitle,
+                        _chatInfo != null
+                            ? '${_chatInfo!['memberCount']} 位成員'
+                            : widget.subTitle,
                         style: TextStyle(fontSize: 11.sp, color: Colors.grey),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -652,12 +931,13 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // 👇 修改：加入 onLongPress 觸發選單
           GestureDetector(
             onLongPress: () => _showTextOptions(context, msg, isMe: true),
             child: Container(
               constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
-              padding: isImage ? EdgeInsets.all(4.w) : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+              padding: isImage
+                  ? EdgeInsets.all(4.w)
+                  : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
               decoration: BoxDecoration(
                 color: const Color(0xFF344054),
                 borderRadius: BorderRadius.only(
@@ -693,23 +973,20 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
     final isPad = screenWidth > 600;
     final bubbleMaxWidth = isPad ? 450.0 : screenWidth * 0.7;
 
+    final authorName = (msg['authorName'] ?? '').toString().trim();
+    final avatarChar = authorName.isNotEmpty ? authorName.substring(0, 1) : '家';
+    final authorPicLink = _getAuthorPicLink(msg);
+
     return Padding(
       padding: EdgeInsets.only(bottom: 16.h),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 36.w,
-            height: 36.w,
-            margin: EdgeInsets.only(top: 20.h),
-            decoration: const BoxDecoration(
-              color: Color(0xFF00B074),
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              msg['authorName']?.substring(0, 1) ?? '1',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14.sp),
+          Padding(
+            padding: EdgeInsets.only(top: 20.h),
+            child: _buildMemberAvatar(
+              avatarChar: avatarChar,
+              userPicLink: authorPicLink,
             ),
           ),
           SizedBox(width: 8.w),
@@ -720,16 +997,21 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                 Padding(
                   padding: EdgeInsets.only(left: 4.w, bottom: 4.h),
                   child: Text(
-                    msg['authorName'] ?? '',
+                    authorName,
                     style: TextStyle(fontSize: 12.sp, color: Colors.blueGrey),
                   ),
                 ),
-                // 👇 修改：加入 onLongPress 觸發選單
                 GestureDetector(
-                  onLongPress: () => _showTextOptions(context, msg, isMe: false),
+                  onLongPress: () =>
+                      _showTextOptions(context, msg, isMe: false),
                   child: Container(
                     constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
-                    padding: isImage ? EdgeInsets.all(4.w) : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+                    padding: isImage
+                        ? EdgeInsets.all(4.w)
+                        : EdgeInsets.symmetric(
+                      horizontal: 16.w,
+                      vertical: 12.h,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.only(
@@ -739,7 +1021,11 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                         bottomLeft: const Radius.circular(4),
                       ),
                       boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 4, offset: const Offset(0, 2))
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.05),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
                       ],
                     ),
                     child: _buildMessageContent(msg, isMe: false),
@@ -799,7 +1085,8 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                       borderRadius: BorderRadius.circular(24.r),
                       border: Border.all(color: Colors.grey.shade300),
                     ),
-                    padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
+                    padding:
+                    EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
@@ -809,20 +1096,30 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                             minLines: 1,
                             maxLines: 5,
                             textInputAction: TextInputAction.newline,
+                            onTapOutside: (_) =>
+                                FocusScope.of(context).unfocus(),
                             style: TextStyle(fontSize: 15.sp),
                             decoration: InputDecoration(
                               hintText: '輸入訊息...',
                               border: InputBorder.none,
-                              hintStyle: TextStyle(color: Colors.black38, fontSize: 15.sp),
+                              hintStyle: TextStyle(
+                                color: Colors.black38,
+                                fontSize: 15.sp,
+                              ),
                               isDense: true,
-                              contentPadding: EdgeInsets.symmetric(vertical: 8.h),
+                              contentPadding:
+                              EdgeInsets.symmetric(vertical: 8.h),
                             ),
                           ),
                         ),
                         SizedBox(width: 8.w),
                         Padding(
                           padding: EdgeInsets.only(bottom: 8.h),
-                          child: Icon(Icons.sentiment_satisfied_alt, color: Colors.grey.shade500, size: 24.sp),
+                          child: Icon(
+                            Icons.sentiment_satisfied_alt,
+                            color: Colors.grey.shade500,
+                            size: 24.sp,
+                          ),
                         ),
                       ],
                     ),
@@ -848,10 +1145,14 @@ class _TeacherChatRoomPageState extends State<TeacherChatRoomPage> {
                           color: Color(0xFF94A3B8),
                         ),
                       )
-                          : Icon(Icons.send, color: const Color(0xFF94A3B8), size: 24.sp),
+                          : Icon(
+                        Icons.send,
+                        color: const Color(0xFF94A3B8),
+                        size: 24.sp,
+                      ),
                     ),
                   ),
-                )
+                ),
               ],
             ),
           ),

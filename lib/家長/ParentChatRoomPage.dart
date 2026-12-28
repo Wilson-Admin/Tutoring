@@ -1,22 +1,23 @@
 import 'dart:async';
-import 'dart:io';
-import 'package:image_picker/image_picker.dart';
-
 import 'package:flutter/material.dart';
-import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../API/auth_service.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_screenutil_plus/flutter_screenutil_plus.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../API/auth_service.dart';
 import '../共用函式/custom_link_preview_widget.dart';
 import '../共用函式/image_download_util.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class ParentChatRoomPage extends StatefulWidget {
   final String chatId;
   final String chatName;
   final String subTitle;
   final Color themeColor;
+  final bool showBackButton;
+  final String? studentPicLink;
+  final VoidCallback? onMessagesRead;
 
   const ParentChatRoomPage({
     super.key,
@@ -24,6 +25,9 @@ class ParentChatRoomPage extends StatefulWidget {
     required this.chatName,
     required this.subTitle,
     required this.themeColor,
+    this.showBackButton = true,
+    this.studentPicLink,
+    this.onMessagesRead,
   });
 
   @override
@@ -42,6 +46,7 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
   String _currentUserNo = '';
 
   Map<String, dynamic>? _chatInfo;
+  final Map<String, String> _memberPicMap = {};
 
   bool _isSending = false;
   Timer? _refreshTimer;
@@ -80,13 +85,76 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     await _fetchMessages();
   }
 
-  Future<void> _fetchMessages({bool loadMore = false, bool isAutoRefresh = false}) async {
+  /// 從 chat.members 建立 userNo -> userPicLink 對照表
+  void _updateMemberPicMap(dynamic chatData) {
+    if (chatData is! Map) return;
+    final members = chatData['members'];
+    if (members is! List) return;
+
+    for (final member in members) {
+      if (member is! Map) continue;
+      final userNo =
+      (member['userNo'] ?? member['UserNo'] ?? '').toString().trim();
+      if (userNo.isEmpty) continue;
+
+      final roleCode =
+      (member['roleCode'] ?? member['RoleCode'] ?? '').toString().trim();
+      final rawPic = (member['userPicLink'] ?? member['UserPicLink'] ?? '')
+          .toString()
+          .trim();
+
+      if (rawPic.isNotEmpty) {
+        _memberPicMap[userNo] = rawPic;
+        if (roleCode.isNotEmpty) {
+          _memberPicMap['$userNo|$roleCode'] = rawPic;
+        }
+      } else {
+        if (roleCode.isNotEmpty) {
+          _memberPicMap.remove('$userNo|$roleCode');
+        }
+        _memberPicMap.remove(userNo);
+      }
+    }
+  }
+
+  /// 取得留言者大頭照路徑（優先取訊息自帶欄位，再從 members 對照）
+  String? _getAuthorPicLink(Map<String, dynamic> msg) {
+    final directPic = (msg['userPicLink'] ??
+        msg['UserPicLink'] ??
+        msg['authorPicLink'] ??
+        '')
+        .toString()
+        .trim();
+    if (directPic.isNotEmpty) {
+      return directPic;
+    }
+
+    final authorNo =
+    (msg['authorNo'] ?? msg['AuthorNo'] ?? '').toString().trim();
+    if (authorNo.isEmpty) return null;
+
+    final roleCode =
+    (msg['roleCode'] ?? msg['RoleCode'] ?? '').toString().trim();
+    if (roleCode.isNotEmpty) {
+      final byRole = _memberPicMap['$authorNo|$roleCode'];
+      if (byRole != null && byRole.isNotEmpty) {
+        return byRole;
+      }
+    }
+    return _memberPicMap[authorNo];
+  }
+
+  Future<void> _fetchMessages({
+    bool loadMore = false,
+    bool isAutoRefresh = false,
+  }) async {
     if (_isLoading) return;
-    if (!isAutoRefresh) setState(() => _isLoading = true);
+    if (!isAutoRefresh && mounted) setState(() => _isLoading = true);
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       // 家長端強制使用 P
       final roleCode = prefs.getString('role_code') ?? 'P';
 
@@ -99,13 +167,18 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
         roleCode: roleCode,
       );
 
+      if (!mounted) return;
+
       if (res['success'] == true && res['data'] != null) {
         final data = res['data'];
         final List<dynamic> fetchedMessages = data['messages'] ?? [];
         final reversedFetched = fetchedMessages.reversed.toList();
 
         setState(() {
-          _chatInfo = data['chat'];
+          if (data['chat'] != null) {
+            _chatInfo = Map<String, dynamic>.from(data['chat']);
+            _updateMemberPicMap(_chatInfo);
+          }
 
           if (loadMore) {
             _hasMore = data['hasMore'] ?? false;
@@ -114,13 +187,17 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
           } else if (isAutoRefresh && _messages.isNotEmpty) {
             // 智慧合併：避免洗掉舊訊息，並修復收回後缺作者資訊的問題
             for (var fetchedMsg in reversedFetched) {
-              final existingIndex = _messages.indexWhere((m) => m['messageId'] == fetchedMsg['messageId']);
+              final existingIndex = _messages
+                  .indexWhere((m) => m['messageId'] == fetchedMsg['messageId']);
               if (existingIndex != -1) {
                 final oldMsg = _messages[existingIndex];
                 // 若後端回傳的 recalled 訊息沒有 authorNo，就沿用本地原本的，防止氣泡跑位
-                if (fetchedMsg['type'] == 'recalled' && (fetchedMsg['authorNo'] == null || fetchedMsg['authorNo'] == '')) {
+                if (fetchedMsg['type'] == 'recalled' &&
+                    (fetchedMsg['authorNo'] == null ||
+                        fetchedMsg['authorNo'] == '')) {
                   fetchedMsg['authorNo'] = oldMsg['authorNo'];
                   fetchedMsg['authorName'] = oldMsg['authorName'];
+                  fetchedMsg['roleCode'] = oldMsg['roleCode'];
                 }
                 _messages[existingIndex] = fetchedMsg;
               } else {
@@ -133,6 +210,10 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
             _messages = reversedFetched;
           }
         });
+
+        if (!loadMore) {
+          widget.onMessagesRead?.call();
+        }
       }
     } catch (e) {
       debugPrint('[ParentChatRoom] 載入訊息失敗: $e');
@@ -143,6 +224,21 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     }
   }
 
+  /// 將後端相對路徑（例如 ~/School/Images/User/xxx.jpg）轉為完整圖片網址
+  String? _resolveImageUrl(String? rawLink) {
+    if (rawLink == null) return null;
+    final trimmed = rawLink.trim().replaceAll('\\', '/');
+    if (trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed.contains('%') ? trimmed : Uri.encodeFull(trimmed);
+    }
+    final normalized =
+    trimmed.startsWith('~') ? trimmed.substring(1) : trimmed;
+    final path = normalized.startsWith('/') ? normalized : '/$normalized';
+    final fullUrl = '${AuthService.baseUrl}$path';
+    return fullUrl.contains('%') ? fullUrl : Uri.encodeFull(fullUrl);
+  }
+
   String _formatMessageTime(String? timeStr) {
     if (timeStr == null || timeStr.isEmpty) return '';
     try {
@@ -151,7 +247,7 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
       final mm = dt.minute.toString().padLeft(2, '0');
       return '$hh:$mm';
     } catch (_) {
-      return timeStr.substring(11, 16);
+      return timeStr.length >= 16 ? timeStr.substring(11, 16) : timeStr;
     }
   }
 
@@ -163,7 +259,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.sendChatMessage(
@@ -173,6 +270,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
         xApiKey: xApiKey,
         roleCode: roleCode,
       );
+
+      if (!mounted) return;
 
       if (res['success'] == true && res['data'] != null) {
         _textController.clear();
@@ -188,11 +287,9 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
           );
         }
       } else {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(res['msg'] ?? '發送失敗')),
-          );
-        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res['msg'] ?? '發送失敗')),
+        );
       }
     } catch (e) {
       debugPrint('[ParentChatRoom] 發送訊息發生異常: $e');
@@ -203,14 +300,14 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     }
   }
 
-  // 👇 新增：收回訊息邏輯，確保收回後氣泡不會亂跳
   Future<void> _recallMessage(String? messageId) async {
     if (messageId == null) return;
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
-      final roleCode = prefs.getString('role_code') ?? 'P'; // 家長端為 P
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.recallChatMessage(
         chatId: widget.chatId,
@@ -224,15 +321,14 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
 
       if (res['success'] == true && res['data'] != null) {
         setState(() {
-          // 找到該筆訊息並更新為收回狀態
           final index = _messages.indexWhere((m) => m['messageId'] == messageId);
           if (index != -1) {
-            // 取出舊訊息的作者資訊，強制塞給新訊息，避免後端漏給導致氣泡跑到左側
             final oldMsg = _messages[index];
             final newMsg = Map<String, dynamic>.from(res['data']);
 
             newMsg['authorNo'] = oldMsg['authorNo'];
             newMsg['authorName'] = oldMsg['authorName'];
+            newMsg['roleCode'] = oldMsg['roleCode'];
 
             _messages[index] = newMsg;
           }
@@ -266,7 +362,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
           child: Wrap(
             children: [
               ListTile(
-                leading: const Icon(Icons.photo_camera, color: Color(0xFF6C63FF)),
+                leading:
+                const Icon(Icons.photo_camera, color: Color(0xFF6C63FF)),
                 title: const Text('拍照'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -274,7 +371,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                 },
               ),
               ListTile(
-                leading: const Icon(Icons.photo_library, color: Color(0xFF00B074)),
+                leading:
+                const Icon(Icons.photo_library, color: Color(0xFF00B074)),
                 title: const Text('從相簿選取'),
                 onTap: () {
                   Navigator.pop(ctx);
@@ -302,7 +400,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
       setState(() => _isSending = true);
 
       final prefs = await SharedPreferences.getInstance();
-      final xApiKey = prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
+      final xApiKey =
+          prefs.getString('x_api_key') ?? prefs.getString('xApiKey') ?? '';
       final roleCode = prefs.getString('role_code') ?? 'P';
 
       final res = await AuthService.sendChatImageMessage(
@@ -369,33 +468,42 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                 appBar: PreferredSize(
                   preferredSize: Size.fromHeight(80.h),
                   child: Builder(
-                      builder: (BuildContext innerContext) {
-                        return AppBar(
-                          backgroundColor: Colors.black,
-                          elevation: 0,
-                          toolbarHeight: 80.h,
-                          leading: Center(
-                            child: IconButton(
-                              padding: EdgeInsets.all(8.w),
-                              iconSize: 30.sp,
-                              icon: const Icon(Icons.arrow_back_ios_new, color: Colors.white),
-                              onPressed: () => Navigator.pop(context),
+                    builder: (BuildContext innerContext) {
+                      return AppBar(
+                        backgroundColor: Colors.black,
+                        elevation: 0,
+                        toolbarHeight: 80.h,
+                        leading: Center(
+                          child: IconButton(
+                            padding: EdgeInsets.all(8.w),
+                            iconSize: 30.sp,
+                            icon: const Icon(
+                              Icons.arrow_back_ios_new,
+                              color: Colors.white,
                             ),
+                            onPressed: () => Navigator.pop(context),
                           ),
-                          actions: [
-                            IconButton(
-                              padding: EdgeInsets.all(8.w),
-                              iconSize: 30.sp,
-                              icon: const Icon(Icons.download, color: Colors.white),
-                              tooltip: '下載圖片',
-                              onPressed: () {
-                                ImageDownloadUtil.saveImageToGallery(innerContext, imageUrl);
-                              },
+                        ),
+                        actions: [
+                          IconButton(
+                            padding: EdgeInsets.all(8.w),
+                            iconSize: 30.sp,
+                            icon: const Icon(
+                              Icons.download,
+                              color: Colors.white,
                             ),
-                            SizedBox(width: 16.w),
-                          ],
-                        );
-                      }
+                            tooltip: '下載圖片',
+                            onPressed: () {
+                              ImageDownloadUtil.saveImageToGallery(
+                                innerContext,
+                                imageUrl,
+                              );
+                            },
+                          ),
+                          SizedBox(width: 16.w),
+                        ],
+                      );
+                    },
                   ),
                 ),
                 body: SafeArea(
@@ -459,7 +567,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
 
     if (url != null) {
       return Column(
-        crossAxisAlignment: isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+        crossAxisAlignment:
+        isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
         children: [
           Text(
             text,
@@ -490,7 +599,6 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     return Text(
       text,
       style: TextStyle(
-        // 依據截圖，自己發送(家長)為白色，老師發送為深黑色
         color: isMe ? Colors.white : const Color(0xFF1E1E1E),
         fontSize: 15.sp,
         height: 1.4,
@@ -498,9 +606,12 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     );
   }
 
-  // 👇 修改：加入 isMe 判斷，將刪除改為收回邏輯
-  void _showTextOptions(BuildContext context, Map<String, dynamic> msg, {required bool isMe}) {
-    if (msg['type'] == 'recalled') return; // 已收回的訊息禁用長按
+  void _showTextOptions(
+      BuildContext context,
+      Map<String, dynamic> msg, {
+        required bool isMe,
+      }) {
+    if (msg['type'] == 'recalled') return;
 
     final bool isText = msg['type'] == 'text' || msg['type'] == null;
 
@@ -514,7 +625,7 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (isText) // 只有純文字才顯示複製
+              if (isText)
                 ListTile(
                   leading: const Icon(Icons.copy, color: Colors.black54),
                   title: const Text('複製文字'),
@@ -522,16 +633,23 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                     Clipboard.setData(ClipboardData(text: msg['text'] ?? ''));
                     Navigator.pop(context);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('已複製到剪貼簿'), duration: Duration(seconds: 2)),
+                      const SnackBar(
+                        content: Text('已複製到剪貼簿'),
+                        duration: Duration(seconds: 2),
+                      ),
                     );
                   },
                 ),
-              if (isMe) // 只有自己發的才允許收回
+              if (isMe)
                 ListTile(
-                  leading: const Icon(Icons.settings_backup_restore, color: Colors.red),
-                  title: const Text('收回訊息', style: TextStyle(color: Colors.red)),
+                  leading: const Icon(
+                    Icons.settings_backup_restore,
+                    color: Colors.red,
+                  ),
+                  title:
+                  const Text('收回訊息', style: TextStyle(color: Colors.red)),
                   onTap: () async {
-                    Navigator.pop(context); // 先關閉選單
+                    Navigator.pop(context);
                     await _recallMessage(msg['messageId']);
                   },
                 ),
@@ -545,36 +663,165 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF8F8FC), // 依據截圖的超淡灰藍色底
+      backgroundColor: const Color(0xFFF8F8FC),
       resizeToAvoidBottomInset: false,
       appBar: _buildAppBar(),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              reverse: true,
-              padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
-              itemCount: _messages.length + (_isLoading && !_hasMore ? 1 : 0),
-              itemBuilder: (context, index) {
-                if (index == _messages.length) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(8.0),
-                      child: CircularProgressIndicator(color: Color(0xFF4A90E2)),
-                    ),
-                  );
-                }
+      body: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView.builder(
+                controller: _scrollController,
+                reverse: true,
+                padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 10.h),
+                itemCount: _messages.length + (_isLoading && !_hasMore ? 1 : 0),
+                itemBuilder: (context, index) {
+                  if (index == _messages.length) {
+                    return const Center(
+                      child: Padding(
+                        padding: EdgeInsets.all(8.0),
+                        child: CircularProgressIndicator(
+                          color: Color(0xFF4A90E2),
+                        ),
+                      ),
+                    );
+                  }
 
-                final msg = _messages[index];
-                final isMe = msg['authorNo'] == _currentUserNo;
+                  final msg = _messages[index];
+                  final isMe = msg['authorNo'] == _currentUserNo;
 
-                return isMe ? _buildMyMessage(msg) : _buildOtherMessage(msg);
-              },
+                  return isMe ? _buildMyMessage(msg) : _buildOtherMessage(msg);
+                },
+              ),
             ),
+            _buildBottomInputArea(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// AppBar 頭像：有學生大頭照則顯示圓框圖，無圖/失敗則維持圓框群組圖示
+  Widget _buildAppBarAvatar() {
+    Widget buildDefaultAvatar() {
+      return Container(
+        width: 40.w,
+        height: 40.w,
+        decoration: BoxDecoration(
+          color: widget.themeColor,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFFE5E7EB),
+            width: 1.5,
           ),
-          _buildBottomInputArea(),
-        ],
+        ),
+        alignment: Alignment.center,
+        child: const Icon(Icons.people_alt, color: Colors.white),
+      );
+    }
+
+    final imageUrl = _resolveImageUrl(widget.studentPicLink);
+    if (imageUrl == null) {
+      return buildDefaultAvatar();
+    }
+
+    return SizedBox(
+      width: 40.w,
+      height: 40.w,
+      child: Image.network(
+        imageUrl,
+        width: 40.w,
+        height: 40.w,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return Container(
+              width: 40.w,
+              height: 40.w,
+              foregroundDecoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFFE5E7EB),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(child: child),
+            );
+          }
+          return buildDefaultAvatar();
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return buildDefaultAvatar();
+        },
+      ),
+    );
+  }
+
+  /// 留言者圓框頭像：有 userPicLink 顯示圓框大頭照；無圖/載入中/失敗顯示預設圓框底色＋字元
+  Widget _buildMemberAvatar({
+    required String avatarChar,
+    required Color avatarColor,
+    String? userPicLink,
+  }) {
+    Widget buildDefaultAvatar() {
+      return Container(
+        width: 36.w,
+        height: 36.w,
+        decoration: BoxDecoration(
+          color: avatarColor,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: const Color(0xFFE5E7EB),
+            width: 1.5,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          avatarChar,
+          style: TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 14.sp,
+          ),
+        ),
+      );
+    }
+
+    final imageUrl = _resolveImageUrl(userPicLink);
+    if (imageUrl == null) {
+      return buildDefaultAvatar();
+    }
+
+    return SizedBox(
+      width: 36.w,
+      height: 36.w,
+      child: Image.network(
+        imageUrl,
+        width: 36.w,
+        height: 36.w,
+        fit: BoxFit.cover,
+        frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+          if (wasSynchronouslyLoaded || frame != null) {
+            return Container(
+              width: 36.w,
+              height: 36.w,
+              foregroundDecoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: const Color(0xFFE5E7EB),
+                  width: 1.5,
+                ),
+              ),
+              child: ClipOval(child: child),
+            );
+          }
+          return buildDefaultAvatar();
+        },
+        errorBuilder: (context, error, stackTrace) {
+          return buildDefaultAvatar();
+        },
       ),
     );
   }
@@ -584,7 +831,10 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
       backgroundColor: const Color(0xFFF8F8FC),
       elevation: 0,
       toolbarHeight: 70.h,
-      leading: Center(
+      automaticallyImplyLeading: widget.showBackButton,
+      titleSpacing: widget.showBackButton ? 0 : 16.w,
+      leading: widget.showBackButton
+          ? Center(
         child: IconButton(
           icon: Icon(
             Icons.arrow_back_ios_new,
@@ -593,18 +843,11 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
           ),
           onPressed: () => Navigator.pop(context, true),
         ),
-      ),
+      )
+          : null,
       title: Row(
         children: [
-          Container(
-            width: 40.w,
-            height: 40.w,
-            decoration: BoxDecoration(
-              color: widget.themeColor,
-              borderRadius: BorderRadius.circular(12.r),
-            ),
-            child: const Icon(Icons.people_alt, color: Colors.white),
-          ),
+          _buildAppBarAvatar(),
           SizedBox(width: 12.w),
           Expanded(
             child: Column(
@@ -613,7 +856,11 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
               children: [
                 Text(
                   widget.chatName,
-                  style: TextStyle(fontSize: 16.sp, fontWeight: FontWeight.bold, color: Colors.black),
+                  style: TextStyle(
+                    fontSize: 16.sp,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.black,
+                  ),
                 ),
                 if (widget.subTitle.isNotEmpty) ...[
                   SizedBox(height: 2.h),
@@ -631,7 +878,6 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     );
   }
 
-  // 依據截圖：家長自己發出的訊息 (右側，藍底白字，右下角尖角)
   Widget _buildMyMessage(Map<String, dynamic> msg) {
     final bool isImage = msg['type'] == 'image';
     final screenWidth = MediaQuery.of(context).size.width;
@@ -643,19 +889,20 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          // 👇 修改：加入 onLongPress 觸發選單
           GestureDetector(
             onLongPress: () => _showTextOptions(context, msg, isMe: true),
             child: Container(
               constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
-              padding: isImage ? EdgeInsets.all(4.w) : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+              padding: isImage
+                  ? EdgeInsets.all(4.w)
+                  : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
               decoration: BoxDecoration(
-                color: const Color(0xFF4A90E2), // 截圖中的亮藍色
+                color: const Color(0xFF4A90E2),
                 borderRadius: BorderRadius.only(
                   topLeft: Radius.circular(18.r),
                   topRight: Radius.circular(18.r),
                   bottomLeft: Radius.circular(18.r),
-                  bottomRight: const Radius.circular(4), // 右下直角
+                  bottomRight: const Radius.circular(4),
                 ),
               ),
               child: _buildMessageContent(msg, isMe: true),
@@ -667,10 +914,17 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
             children: [
               Text(
                 _formatMessageTime(msg['createdAt']),
-                style: TextStyle(fontSize: 11.sp, color: const Color(0xFFA0AAB4)),
+                style: TextStyle(
+                  fontSize: 11.sp,
+                  color: const Color(0xFFA0AAB4),
+                ),
               ),
               SizedBox(width: 4.w),
-              Icon(Icons.done_all, size: 14.sp, color: const Color(0xFFA0AAB4)), // 雙勾符號
+              Icon(
+                Icons.done_all,
+                size: 14.sp,
+                color: const Color(0xFFA0AAB4),
+              ),
             ],
           ),
         ],
@@ -678,39 +932,30 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     );
   }
 
-  // 依據截圖：老師發出的訊息 (左側，白底黑字，淡邊框，左下角尖角，加上圓形頭像)
   Widget _buildOtherMessage(Map<String, dynamic> msg) {
     final bool isImage = msg['type'] == 'image';
     final screenWidth = MediaQuery.of(context).size.width;
     final isPad = screenWidth > 600;
     final bubbleMaxWidth = isPad ? 450.0 : screenWidth * 0.7;
 
-    // 依據作者名稱給予不同顏色的圓形頭像 (截圖中有紫色、綠色)
-    final authorName = msg['authorName'] ?? '師';
-    final avatarChar = authorName.substring(0, 1);
-    final avatarColor = (avatarChar.hashCode % 2 == 0) ? const Color(0xFF6C63FF) : const Color(0xFF00B074);
+    final authorName = (msg['authorName'] ?? '').toString();
+    final avatarChar = authorName.isNotEmpty ? authorName.substring(0, 1) : '師';
+    final avatarColor = (avatarChar.hashCode % 2 == 0)
+        ? const Color(0xFF6C63FF)
+        : const Color(0xFF00B074);
+    final authorPicLink = _getAuthorPicLink(msg);
 
     return Padding(
       padding: EdgeInsets.only(bottom: 16.h),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 左側頭像
-          Container(
-            width: 36.w,
-            height: 36.w,
-            decoration: BoxDecoration(
-              color: avatarColor,
-              shape: BoxShape.circle,
-            ),
-            alignment: Alignment.center,
-            child: Text(
-              avatarChar,
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14.sp),
-            ),
+          _buildMemberAvatar(
+            avatarChar: avatarChar,
+            avatarColor: avatarColor,
+            userPicLink: authorPicLink,
           ),
           SizedBox(width: 8.w),
-          // 訊息主體
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -718,25 +963,30 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                 Padding(
                   padding: EdgeInsets.only(left: 4.w, bottom: 4.h),
                   child: Text(
-                    msg['authorName'] ?? '',
+                    authorName,
                     style: TextStyle(fontSize: 12.sp, color: Colors.blueGrey),
                   ),
                 ),
-                // 👇 修改：加入 onLongPress 觸發選單
                 GestureDetector(
-                  onLongPress: () => _showTextOptions(context, msg, isMe: false),
+                  onLongPress: () =>
+                      _showTextOptions(context, msg, isMe: false),
                   child: Container(
                     constraints: BoxConstraints(maxWidth: bubbleMaxWidth),
-                    padding: isImage ? EdgeInsets.all(4.w) : EdgeInsets.symmetric(horizontal: 16.w, vertical: 12.h),
+                    padding: isImage
+                        ? EdgeInsets.all(4.w)
+                        : EdgeInsets.symmetric(
+                      horizontal: 16.w,
+                      vertical: 12.h,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.only(
                         topLeft: Radius.circular(18.r),
                         topRight: Radius.circular(18.r),
                         bottomRight: Radius.circular(18.r),
-                        bottomLeft: const Radius.circular(4), // 左下直角
+                        bottomLeft: const Radius.circular(4),
                       ),
-                      border: Border.all(color: const Color(0xFFE2E8F0)), // 淡淡的邊框
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: _buildMessageContent(msg, isMe: false),
                   ),
@@ -757,18 +1007,23 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
     );
   }
 
-  // 底部輸入區域 (包含圖片按鈕、圓角輸入框、右側發送按鈕)
   Widget _buildBottomInputArea() {
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final keyboardHeight = MediaQuery.of(context).viewInsets.bottom;
+
+    // 內嵌於底部導航列分頁時（showBackButton == false），扣除底部導航列高度 65.0 避免鍵盤上方留白過大
+    final effectiveBottomInset = keyboardHeight > 0
+        ? (widget.showBackButton
+        ? keyboardHeight
+        : (keyboardHeight - 65.0).clamp(0.0, double.infinity)) +
+        10.h
+        : bottomPadding + 10.h;
 
     return Container(
       color: const Color(0xFFF8F8FC),
       padding: EdgeInsets.only(
         top: 10.h,
-        bottom: keyboardHeight > 0
-            ? keyboardHeight + 10.h
-            : bottomPadding + 10.h,
+        bottom: effectiveBottomInset,
       ),
       child: Center(
         child: ConstrainedBox(
@@ -778,7 +1033,6 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                // 圖片選擇按鈕
                 GestureDetector(
                   onTap: _isSending ? null : _showImagePickerModal,
                   child: Padding(
@@ -790,7 +1044,6 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                     ),
                   ),
                 ),
-                // 圓角輸入框
                 Expanded(
                   child: Container(
                     decoration: BoxDecoration(
@@ -798,7 +1051,8 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                       borderRadius: BorderRadius.circular(24.r),
                       border: Border.all(color: Colors.grey.shade300),
                     ),
-                    padding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
+                    padding:
+                    EdgeInsets.symmetric(horizontal: 16.w, vertical: 4.h),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
@@ -808,27 +1062,36 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                             minLines: 1,
                             maxLines: 5,
                             textInputAction: TextInputAction.newline,
+                            onTapOutside: (_) =>
+                                FocusScope.of(context).unfocus(),
                             style: TextStyle(fontSize: 15.sp),
                             decoration: InputDecoration(
                               hintText: '輸入訊息...',
                               border: InputBorder.none,
-                              hintStyle: TextStyle(color: Colors.black38, fontSize: 15.sp),
+                              hintStyle: TextStyle(
+                                color: Colors.black38,
+                                fontSize: 15.sp,
+                              ),
                               isDense: true,
-                              contentPadding: EdgeInsets.symmetric(vertical: 8.h),
+                              contentPadding:
+                              EdgeInsets.symmetric(vertical: 8.h),
                             ),
                           ),
                         ),
                         SizedBox(width: 8.w),
                         Padding(
                           padding: EdgeInsets.only(bottom: 8.h),
-                          child: Icon(Icons.sentiment_satisfied_alt, color: Colors.grey.shade500, size: 24.sp),
+                          child: Icon(
+                            Icons.sentiment_satisfied_alt,
+                            color: Colors.grey.shade500,
+                            size: 24.sp,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
                 SizedBox(width: 12.w),
-                // 發送按鈕
                 GestureDetector(
                   onTap: _isSending ? null : _sendMessage,
                   child: Padding(
@@ -848,10 +1111,14 @@ class _ParentChatRoomPageState extends State<ParentChatRoomPage> {
                           color: Color(0xFF94A3B8),
                         ),
                       )
-                          : Icon(Icons.send, color: const Color(0xFF94A3B8), size: 24.sp),
+                          : Icon(
+                        Icons.send,
+                        color: const Color(0xFF94A3B8),
+                        size: 24.sp,
+                      ),
                     ),
                   ),
-                )
+                ),
               ],
             ),
           ),

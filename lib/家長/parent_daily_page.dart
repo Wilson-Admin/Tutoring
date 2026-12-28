@@ -871,206 +871,237 @@ class _ParentDailyPageState extends State<ParentDailyPage> {
   }
 
   /// 頂部列：學生頭像切換（2位以上可切換）+ 右側日期選擇卡片
+  /// 頂部列：左側學生頭像（吃剩餘寬度可橫向捲動）+ 右側日期選擇卡片（依內容完整顯示不截斷）
   Widget _buildTopAvatarAndDateBar() {
-    final isToday = _isSameDay(_selectedDate, DateTime.now());
-    final dateTitle =
-        '${_selectedDate.year} 年 ${_selectedDate.month} 月 ${_selectedDate.day} 日';
-    final weekdaySub =
-        '${_weekdayChinese(_selectedDate.weekday)}${isToday ? '  (今天)' : ''}';
+    final bool isToday = _isSameDay(_selectedDate, DateTime.now());
+    final String dateTitle =
+        '${_selectedDate.year}年${_selectedDate.month}月${_selectedDate.day}日';
+    final String weekdaySub =
+        '${_weekdayChinese(_selectedDate.weekday)}${isToday ? ' (今天)' : ''}';
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 10.h),
-      child: Row(
-        children: [
-          // 左側：學生頭像列
-          if (_students.isNotEmpty)
-            Flexible(
-              flex: _students.length > 1 ? 5 : 2,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: List.generate(_students.length, (index) {
-                    final student = _students[index];
-                    final isSelected = _selectedStudentIndex == index;
-                    final colors =
-                    _avatarGradients[index % _avatarGradients.length];
-                    final double avatarSize =
-                    _students.length > 1 && isSelected ? 46.w : 38.w;
-                    final String shortName = student.csNm.isNotEmpty
-                        ? (student.csNm.length > 2
-                        ? student.csNm.substring(student.csNm.length - 2)
-                        : student.csNm)
-                        : '生';
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(
+        textScaler: const TextScaler.linear(1.0),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(16.w, 12.h, 16.w, 10.h),
+        child: Row(
+          children: <Widget>[
+            // 左側：學生頭像列（使用 Expanded 佔用剩餘寬度，多位小朋友時橫向捲動）
+            if (_students.isNotEmpty) ...[
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: List<Widget>.generate(_students.length, (int index) {
+                      final DailyStudentOverview student = _students[index];
+                      final bool isSelected = _selectedStudentIndex == index;
+                      final List<Color> colors =
+                      _avatarGradients[index % _avatarGradients.length];
+                      final double avatarSize =
+                      _students.length > 1 && isSelected ? 44.w : 38.w;
+                      final String shortName = student.csNm.isNotEmpty
+                          ? (student.csNm.length > 2
+                          ? student.csNm.substring(student.csNm.length - 2)
+                          : student.csNm)
+                          : '生';
 
-                    return Padding(
-                      padding: EdgeInsets.only(right: 8.w),
-                      child: GestureDetector(
-                        onTap: () {
-                          if (_selectedStudentIndex == index) return;
-                          setState(() => _selectedStudentIndex = index);
-                          _fetchSelectedStudentDetail();
-                        },
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Stack(
-                              clipBehavior: Clip.none,
-                              children: [
-                                AnimatedContainer(
-                                  duration: const Duration(milliseconds: 180),
-                                  width: avatarSize,
-                                  height: avatarSize,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    gradient: LinearGradient(
-                                      begin: Alignment.topLeft,
-                                      end: Alignment.bottomRight,
-                                      colors: colors,
-                                    ),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? const Color(0xFF1B2B48)
-                                          : Colors.white,
-                                      width: isSelected ? 2.4 : 1.5,
-                                    ),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withOpacity(isSelected ? 0.14 : 0.06),
-                                        blurRadius: 6,
-                                        offset: const Offset(0, 2),
+                      return Padding(
+                        padding: EdgeInsets.only(right: 8.w),
+                        child: GestureDetector(
+                          onTap: () {
+                            if (_selectedStudentIndex == index) return;
+                            setState(() => _selectedStudentIndex = index);
+                            _fetchSelectedStudentDetail();
+                          },
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Stack(
+                                clipBehavior: Clip.none,
+                                children: <Widget>[
+                                  AnimatedContainer(
+                                    duration: const Duration(milliseconds: 180),
+                                    width: avatarSize,
+                                    height: avatarSize,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors: colors,
                                       ),
-                                    ],
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    shortName,
-                                    style: TextStyle(
-                                      fontSize: isSelected ? 12.sp : 11.sp,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
+                                      border: Border.all(
+                                        color: isSelected
+                                            ? const Color(0xFF1B2B48)
+                                            : Colors.white,
+                                        width: isSelected ? 2.4 : 1.5,
+                                      ),
+                                      boxShadow: <BoxShadow>[
+                                        BoxShadow(
+                                          color: Colors.black.withOpacity(
+                                            isSelected ? 0.14 : 0.06,
+                                          ),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      shortName,
+                                      style: TextStyle(
+                                        fontSize: isSelected ? 12.sp : 11.sp,
+                                        fontWeight: FontWeight.w800,
+                                        color: Colors.white,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                // 未讀紅點
-                                if (student.status == 'U')
-                                  Positioned(
-                                    right: -1,
-                                    top: -1,
-                                    child: Container(
-                                      width: 11.w,
-                                      height: 11.w,
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFFF4D4F),
-                                        shape: BoxShape.circle,
-                                        border: Border.all(
-                                          color: Colors.white,
-                                          width: 1.5,
+                                  // 未讀紅點
+                                  if (student.status == 'U')
+                                    Positioned(
+                                      right: -1,
+                                      top: -1,
+                                      child: Container(
+                                        width: 11.w,
+                                        height: 11.w,
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFF4D4F),
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: Colors.white,
+                                            width: 1.5,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                              ],
-                            ),
-                            SizedBox(height: 3.h),
-                            Text(
-                              student.csNm,
-                              style: TextStyle(
-                                fontSize: 10.sp,
-                                fontWeight: isSelected
-                                    ? FontWeight.w800
-                                    : FontWeight.w500,
-                                color: isSelected
-                                    ? const Color(0xFF1B2B48)
-                                    : const Color(0xFF8C96A5),
+                                ],
                               ),
-                            ),
-                          ],
+                              SizedBox(height: 3.h),
+                              Text(
+                                student.csNm,
+                                style: TextStyle(
+                                  fontSize: 10.sp,
+                                  fontWeight: isSelected
+                                      ? FontWeight.w800
+                                      : FontWeight.w500,
+                                  color: isSelected
+                                      ? const Color(0xFF1B2B48)
+                                      : const Color(0xFF8C96A5),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  }),
+                      );
+                    }),
+                  ),
                 ),
               ),
-            ),
-
-          if (_students.isNotEmpty) SizedBox(width: 8.w),
-
-          // 右側：日期選擇卡片
-          Expanded(
-            flex: 6,
-            child: GestureDetector(
-              onTap: _openCalendarSheet,
-              child: Container(
-                padding: EdgeInsets.symmetric(horizontal: 12.w, vertical: 9.h),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(14.r),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.04),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ],
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      width: 28.w,
-                      height: 28.w,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF1F1),
-                        borderRadius: BorderRadius.circular(8.r),
-                      ),
-                      alignment: Alignment.center,
-                      child: Icon(
-                        Icons.calendar_today_rounded,
-                        size: 15.sp,
-                        color: const Color(0xFFD9534F),
-                      ),
-                    ),
-                    SizedBox(width: 8.w),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            dateTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13.sp,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF1B2B48),
-                            ),
-                          ),
-                          Text(
-                            weekdaySub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 10.sp,
-                              color: const Color(0xFF8C96A5),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 18.sp,
-                      color: const Color(0xFF8C96A5),
-                    ),
-                  ],
+              SizedBox(width: 8.w),
+              // 右側：日期卡片依文字自然寬度顯示，不會被截斷
+              _buildDateSelectorCard(
+                dateTitle: dateTitle,
+                weekdaySub: weekdaySub,
+                expandToFullWidth: false,
+              ),
+            ] else
+            // 無學生資料時，日期卡片撐滿整列
+              Expanded(
+                child: _buildDateSelectorCard(
+                  dateTitle: dateTitle,
+                  weekdaySub: weekdaySub,
+                  expandToFullWidth: true,
                 ),
               ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
+
+  /// 日期選擇卡片
+  Widget _buildDateSelectorCard({
+    required String dateTitle,
+    required String weekdaySub,
+    required bool expandToFullWidth,
+  }) {
+    final Widget textColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          dateTitle,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: 13.sp,
+            fontWeight: FontWeight.w800,
+            color: const Color(0xFF1B2B48),
+          ),
+        ),
+        Text(
+          weekdaySub,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: 10.sp,
+            color: const Color(0xFF8C96A5),
+          ),
+        ),
+      ],
+    );
+
+    return GestureDetector(
+      onTap: _openCalendarSheet,
+      child: Container(
+        padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 8.h),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(14.r),
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: Colors.black.withOpacity(0.04),
+              blurRadius: 8,
+              offset: const Offset(0, 2),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize:
+          expandToFullWidth ? MainAxisSize.max : MainAxisSize.min,
+          children: <Widget>[
+            Container(
+              width: 28.w,
+              height: 28.w,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF1F1),
+                borderRadius: BorderRadius.circular(8.r),
+              ),
+              alignment: Alignment.center,
+              child: Icon(
+                Icons.calendar_today_rounded,
+                size: 15.sp,
+                color: const Color(0xFFD9534F),
+              ),
+            ),
+            SizedBox(width: 8.w),
+            if (expandToFullWidth)
+              Expanded(child: textColumn)
+            else
+              textColumn,
+            SizedBox(width: 4.w),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 18.sp,
+              color: const Color(0xFF8C96A5),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
 
   Widget _buildScrollableBody() {
     if (_students.isEmpty) {
